@@ -11,7 +11,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 
-// java.time: LocalDateTime = data e hora; DateTimeFormatter define o formato do texto; DateTimeParseException é lançada quando o texto não está nesse formato.
+// java.time: LocalDateTime = data e hora; Duration calcula minutos sem atualização; DateTimeFormatter define o formato do texto; DateTimeParseException é lançada quando o texto não está nesse formato.
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
@@ -58,6 +59,11 @@ public class AlertaStore {
     // Formato da data de última atualização do arquivo.
     private static final DateTimeFormatter DATA_ARQUIVO = DateTimeFormatter.ofPattern("yyyy-MM-dd_HH-mm");
 
+    // Identificação padrão do alerta de possível downtime na instância.
+    private static final String COMPONENTE_DOWNTIME = "Instancia";
+    private static final String UNIDADE_DOWNTIME = "min";
+    private static final int DOWNTIME_PADRAO_MINUTOS = 9;
+
     // Caminho absoluto do alertas.json.
     private final Path arquivo;
 
@@ -97,10 +103,24 @@ public class AlertaStore {
     // Fluxo principal
     // ------------------------------------------------------------------------------------
 
-    /** Atualiza o alertas.json com base nas regras e no Gold; devolve o que abriu e o que encerrou. */
+    /** Atualiza o alertas.json com base nas regras e no Gold usando o limite padrão de 9 minutos de downtime. */
     public Resultado atualizar(List<Regra> regras, GoldReader goldReader) throws IOException {
+        return atualizar(regras, goldReader, DOWNTIME_PADRAO_MINUTOS, LocalDateTime.now());
+    }
+
+    /** Atualiza o alertas.json com base nas regras, no Gold e no limite configurado de downtime. */
+    public Resultado atualizar(List<Regra> regras, GoldReader goldReader, Integer limiteDowntimeMinutos) throws IOException {
+        return atualizar(regras, goldReader, limiteDowntimeMinutos, LocalDateTime.now());
+    }
+
+    /** Atualiza o alertas.json usando uma data/hora de referência explícita (útil para testes determinísticos). */
+    public Resultado atualizar(List<Regra> regras, GoldReader goldReader,
+                               Integer limiteDowntimeMinutos, LocalDateTime agora) throws IOException {
         Resultado resultado = new Resultado();
         LocalDateTime ultimaData = lerData(raiz.getAlertasDias().getData()); // null na primeira execução
+        int limiteDowntime = (limiteDowntimeMinutos != null && limiteDowntimeMinutos > 0)
+                ? limiteDowntimeMinutos : DOWNTIME_PADRAO_MINUTOS;
+        LocalDateTime referenciaAgora = (agora != null) ? agora : LocalDateTime.now();
 
         // Agrupa as regras por máquina (empresa + identificador), mantendo a ordem em que chegaram.
         Map<String, List<Regra>> porMaquina = new LinkedHashMap<>();
@@ -150,11 +170,79 @@ public class AlertaStore {
                 }
                 processarComponente(maquina, regra, goldReader.serie(gold, fonte), corteBase, resultado);
             }
+
+            processarDowntime(maquina, base, gold, goldReader, limiteDowntime, referenciaAgora, resultado);
         }
 
-        atualizarContadores();
+        atualizarContadores(referenciaAgora);
         salvar();
         return resultado;
+    }
+
+    /**
+     * Verifica se a máquina está há limiteDowntime minutos ou mais sem novas atualizações de telemetria.
+     * Abre POSSIVEL_DOWNTIME em "Instancia" quando ultrapassar o limite e fecha quando voltar a receber dados.
+     */
+    private void processarDowntime(MaquinaDto maquina, Regra base, JsonNode gold, GoldReader goldReader,
+                                   int limiteDowntime, LocalDateTime agora, Resultado resultado) {
+        LocalDateTime ultimoRegistro = goldReader.ultimoRegistro(gold);
+        if (ultimoRegistro == null) {
+            System.err.println("[AVISO] Sem timestamp de telemetria para avaliar downtime em "
+                    + base.getInstancia() + " (" + base.getIdentificador() + ").");
+            return;
+        }
+
+        AlertaItemDto aberto = alertaDowntimeAberto(maquina);
+        Regra regraDowntime = new Regra(
+                null,
+                base.getEmpresaId(),
+                base.getEmpresaNome(),
+                base.getInstancia(),
+                base.getIdentificador(),
+                COMPONENTE_DOWNTIME,
+                UNIDADE_DOWNTIME,
+                (double) limiteDowntime,
+                (double) limiteDowntime,
+                base.getJiraUrl(),
+                base.getJiraEmail(),
+                base.getJiraToken(),
+                base.getJiraProjectKey(),
+                base.getPadrao());
+
+        LocalDateTime limiteExpirado = ultimoRegistro.plusMinutes(limiteDowntime);
+        Boolean emDowntime = !agora.isBefore(limiteExpirado);
+
+        if (emDowntime) {
+            if (aberto != null) {
+                return; // possível downtime já está aberto: evita duplicidade
+            }
+            String inicio = limiteExpirado.format(TS);
+            if (buscarAlerta(maquina, COMPONENTE_DOWNTIME, Nivel.POSSIVEL_DOWNTIME, inicio) != null) {
+                return;
+            }
+
+            long minutosSemAtualizacao = Duration.between(ultimoRegistro, agora).toMinutes();
+            AlertaItemDto item = new AlertaItemDto();
+            item.setTipoAlerta(Nivel.POSSIVEL_DOWNTIME.name());
+            item.setUnidadeGravada(UNIDADE_DOWNTIME);
+            item.setComponenteEmAlerta(COMPONENTE_DOWNTIME);
+            item.setDataInicioAlerta(inicio);
+            item.setDataFimAlerta(null);
+            maquina.getAlertas().add(item);
+
+            resultado.getAbertos().add(new Evento(regraDowntime, Nivel.POSSIVEL_DOWNTIME, (double) minutosSemAtualizacao));
+            return;
+        }
+
+        if (aberto != null) {
+            LocalDateTime inicio = lerTimestamp(aberto.getDataInicioAlerta());
+            LocalDateTime fim = ultimoRegistro;
+            if (inicio != null && fim.isBefore(inicio)) {
+                fim = agora;
+            }
+            aberto.setDataFimAlerta(fim.format(TS));
+            resultado.getEncerrados().add(new Evento(regraDowntime, Nivel.POSSIVEL_DOWNTIME, 0.0));
+        }
     }
 
     /** Fecha o alerta aberto do componente (se houver) e procura alertas novos na série. */
@@ -291,6 +379,18 @@ public class AlertaStore {
         return null;
     }
 
+    /** Alerta de possível downtime que ainda não tem data de fim. */
+    private AlertaItemDto alertaDowntimeAberto(MaquinaDto maquina) {
+        for (AlertaItemDto alerta : maquina.getAlertas()) {
+            if (alerta.getDataFimAlerta() == null
+                    && COMPONENTE_DOWNTIME.equals(alerta.getComponenteEmAlerta())
+                    && Nivel.POSSIVEL_DOWNTIME.name().equals(alerta.getTipoAlerta())) {
+                return alerta;
+            }
+        }
+        return null;
+    }
+
     /** Procura um alerta já registrado com o mesmo componente, nível e início (evita duplicar). */
     private AlertaItemDto buscarAlerta(MaquinaDto maquina, String componente, Nivel nivel, String inicio) {
         for (AlertaItemDto alerta : maquina.getAlertas()) {
@@ -303,11 +403,15 @@ public class AlertaStore {
         return null;
     }
 
-    /** Maior entre a base e o fim dos alertas já encerrados da máquina (tudo até aí já foi lido). */
+    /** Maior entre a base e o fim dos alertas de componente já encerrados da máquina (tudo até aí já foi lido). */
     private LocalDateTime maiorFim(MaquinaDto maquina, LocalDateTime base) {
         LocalDateTime maior = base;
         for (AlertaItemDto alerta : maquina.getAlertas()) {
             if (alerta.getDataFimAlerta() == null) {
+                continue;
+            }
+            if (COMPONENTE_DOWNTIME.equals(alerta.getComponenteEmAlerta())
+                    || Nivel.POSSIVEL_DOWNTIME.name().equals(alerta.getTipoAlerta())) {
                 continue;
             }
             LocalDateTime fim = lerTimestamp(alerta.getDataFimAlerta());
@@ -319,7 +423,7 @@ public class AlertaStore {
     }
 
     /** Recalcula quantos alertas estão sem fim por máquina e quantas máquinas têm alerta aberto. */
-    private void atualizarContadores() {
+    private void atualizarContadores(LocalDateTime referenciaAgora) {
         Integer comAbertos = 0;
         for (MaquinaDto maquina : raiz.getAlertasDias().getMaquinas()) {
             Integer semFim = 0;
@@ -334,7 +438,7 @@ public class AlertaStore {
             }
         }
         raiz.getAlertasDias().setMaquinasComAlertasSemFim(comAbertos);
-        raiz.getAlertasDias().setData(LocalDateTime.now().format(DATA_ARQUIVO));
+        raiz.getAlertasDias().setData(referenciaAgora.format(DATA_ARQUIVO));
     }
 
     // ------------------------------------------------------------------------------------
@@ -378,6 +482,9 @@ public class AlertaStore {
         }
         if ("NORMAL".equals(texto)) {
             return Nivel.NORMAL;
+        }
+        if ("POSSIVEL_DOWNTIME".equals(texto)) {
+            return Nivel.POSSIVEL_DOWNTIME;
         }
         return null;
     }
