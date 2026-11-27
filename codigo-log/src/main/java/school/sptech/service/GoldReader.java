@@ -29,16 +29,18 @@ import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 
-// java.util: ArrayList/List guardam coleções de objetos em memória.
+// java.util: ArrayList/List/LinkedHashMap guardam coleções de objetos em memória.
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 
-// Projeto: cliente S3, configuração e modelos.
+// Projeto: cliente S3, configuração, modelos e utilitário.
 import school.sptech.cliente.S3Provider;
 import school.sptech.config.Config;
 import school.sptech.model.Fonte;
 import school.sptech.model.MaquinaGold;
 import school.sptech.model.Ponto;
+import school.sptech.util.Formatador;
 
 /**
  * Lê o JSON Gold gerado pelo ETL (S3 ou pasta local) e extrai a série histórica de uma métrica.
@@ -134,9 +136,15 @@ public class GoldReader {
     public JsonNode ler(String empresaId, String identificador) throws IOException {
         String pasta = nomeSeguro(empresaId);
         String base = nomeSeguro(normalizar(identificador)) + "_sistema";
-        String chaveJson = config.getGoldPrefix() + "/" + pasta + "/" + base + ".json";
-        String prefixoSilver = System.getenv().getOrDefault("SILVER_PREFIX", "track-commerce/silver");
-        String chaveCsv = prefixoSilver.replaceAll("/+$", "") + "/" + pasta + "/" + base + ".csv";
+        String prefixoGold = Config.normalizarPrefixo(config.getGoldPrefix());
+        String chaveJson = prefixoGold.isEmpty()
+                ? pasta + "/" + base + ".json"
+                : prefixoGold + "/" + pasta + "/" + base + ".json";
+        String prefixoSilver = Config.normalizarPrefixo(
+                System.getenv().getOrDefault("SILVER_PREFIX", "track-commerce/silver"));
+        String chaveCsv = prefixoSilver.isEmpty()
+                ? pasta + "/" + base + ".csv"
+                : prefixoSilver + "/" + pasta + "/" + base + ".csv";
 
         if (s3Client != null) {
             byte[] json = baixarSeExistir(chaveJson);
@@ -157,14 +165,30 @@ public class GoldReader {
             System.out.println("[METRICAS] JSON local: " + gold);
             return objectMapper.readTree(Files.readAllBytes(gold));
         }
-        String dirSilver = System.getenv().getOrDefault("SILVER_DIR_LOCAL",
-                Path.of(config.getGoldDirLocal()).resolveSibling("silver").toString());
+        Path goldRaiz = Path.of(config.getGoldDirLocal(), base + ".json");
+        if (Files.isRegularFile(goldRaiz)) {
+            System.out.println("[METRICAS] JSON local: " + goldRaiz);
+            return objectMapper.readTree(Files.readAllBytes(goldRaiz));
+        }
+        String dirSilver = obterDirSilverLocal();
         Path silver = Path.of(dirSilver, pasta, base + ".csv");
         if (Files.isRegularFile(silver)) {
             System.out.println("[METRICAS] CSV local: " + silver);
             return csvParaGold(Files.readString(silver, StandardCharsets.UTF_8));
         }
+        Path silverRaiz = Path.of(dirSilver, base + ".csv");
+        if (Files.isRegularFile(silverRaiz)) {
+            System.out.println("[METRICAS] CSV local: " + silverRaiz);
+            return csvParaGold(Files.readString(silverRaiz, StandardCharsets.UTF_8));
+        }
         throw new IOException("Sem JSON Gold ou CSV Silver local para " + identificador);
+    }
+
+    private String obterDirSilverLocal() {
+        if (!Formatador.textoVazio(config.getSilverDirLocal())) {
+            return config.getSilverDirLocal();
+        }
+        return Path.of(config.getGoldDirLocal()).resolveSibling("silver").toString();
     }
 
     private byte[] baixarSeExistir(String chave) throws IOException {
@@ -260,45 +284,176 @@ public class GoldReader {
     }
 
     /**
-     * Varre a pasta Gold local (GOLD_DIR_LOCAL/<empresa>/<id>_sistema.json) e lista as máquinas encontradas.
+     * Retorna o timestamp da última atualização de telemetria no Gold (ou Silver convertido).
+     * Tenta primeiro maquina.ultimo_registro e, se ausente, busca o maior timestamp no histórico.
+     */
+    public LocalDateTime ultimoRegistro(JsonNode gold) {
+        if (gold == null) {
+            return null;
+        }
+        String ultimoTexto = textoOuNulo(gold.path("maquina").path("ultimo_registro"));
+        if (!Formatador.textoVazio(ultimoTexto)) {
+            try {
+                return LocalDateTime.parse(ultimoTexto.trim(), FORMATO);
+            } catch (DateTimeParseException ignored) {
+                // Se ultimo_registro vier em formato inválido, tenta extrair do histórico.
+            }
+        }
+
+        LocalDateTime maior = null;
+        for (String secao : new String[]{"cpu", "ram", "disco", "rede"}) {
+            for (JsonNode registro : gold.path(secao).path("historico")) {
+                String tsTexto = textoOuNulo(registro.path("timestamp"));
+                if (Formatador.textoVazio(tsTexto)) {
+                    continue;
+                }
+                try {
+                    LocalDateTime ts = LocalDateTime.parse(tsTexto.trim(), FORMATO);
+                    if (maior == null || ts.isAfter(maior)) {
+                        maior = ts;
+                    }
+                } catch (DateTimeParseException ignored) {
+                    // Ignora pontos sem timestamp válido.
+                }
+            }
+        }
+        return maior;
+    }
+
+    /**
+     * Varre as pastas Gold e Silver locais e lista as máquinas encontradas.
      * Usado no modo sem banco de dados, onde não há tabela de instâncias para consultar.
      */
     public List<MaquinaGold> listarMaquinasLocais() {
-        List<MaquinaGold> maquinas = new ArrayList<>();
+        Map<String, MaquinaGold> maquinasPorChave = new LinkedHashMap<>();
 
-        File raiz = new File(config.getGoldDirLocal());
-        File[] pastas = raiz.listFiles(); // null quando a pasta não existe
-        if (pastas == null) {
+        File raizGold = new File(config.getGoldDirLocal());
+        File[] entradasGold = raizGold.listFiles(); // null quando a pasta não existe
+        if (entradasGold == null) {
             System.err.println("[AVISO] Pasta Gold local não encontrada: " + config.getGoldDirLocal());
-            return maquinas;
+        } else {
+            ordenarPorNome(entradasGold);
+            for (File entrada : entradasGold) {
+                if (entrada.isDirectory()) {
+                    File[] arquivos = entrada.listFiles();
+                    if (arquivos == null) {
+                        continue;
+                    }
+                    ordenarPorNome(arquivos);
+                    for (File arquivo : arquivos) {
+                        if (arquivo.isFile() && arquivo.getName().endsWith("_sistema.json")) {
+                            lerMaquinaGoldLocal(entrada.getName(), arquivo, maquinasPorChave);
+                        }
+                    }
+                } else if (entrada.isFile() && entrada.getName().endsWith("_sistema.json")) {
+                    lerMaquinaGoldLocal(null, entrada, maquinasPorChave);
+                }
+            }
         }
-        ordenarPorNome(pastas);
 
-        for (File pasta : pastas) {
-            if (!pasta.isDirectory()) {
-                continue; // ignora o indice_maquinas.json da raiz
+        String dirSilver = obterDirSilverLocal();
+        File raizSilver = new File(dirSilver);
+        File[] entradasSilver = raizSilver.listFiles();
+        if (entradasSilver != null) {
+            ordenarPorNome(entradasSilver);
+            for (File entrada : entradasSilver) {
+                if (entrada.isDirectory()) {
+                    File[] arquivos = entrada.listFiles();
+                    if (arquivos == null) {
+                        continue;
+                    }
+                    ordenarPorNome(arquivos);
+                    for (File arquivo : arquivos) {
+                        if (arquivo.isFile() && arquivo.getName().endsWith("_sistema.csv")) {
+                            lerMaquinaSilverLocal(entrada.getName(), arquivo, maquinasPorChave);
+                        }
+                    }
+                } else if (entrada.isFile() && entrada.getName().endsWith("_sistema.csv")) {
+                    lerMaquinaSilverLocal(null, entrada, maquinasPorChave);
+                }
             }
-            File[] arquivos = pasta.listFiles();
-            if (arquivos == null) {
-                continue;
-            }
-            ordenarPorNome(arquivos);
+        }
 
-            for (File arquivo : arquivos) {
+        return new ArrayList<>(maquinasPorChave.values());
+    }
+
+    private void lerMaquinaGoldLocal(String pastaEmpresaPadrao, File arquivo, Map<String, MaquinaGold> destino) {
+        try {
+            JsonNode gold = objectMapper.readTree(arquivo);
+            String empresaId = pastaEmpresaPadrao;
+            if (Formatador.textoVazio(empresaId)) {
+                empresaId = textoOuNulo(gold.path("empresa").path("id"));
+                if (Formatador.textoVazio(empresaId)) {
+                    empresaId = "local";
+                } else {
+                    empresaId = nomeSeguro(empresaId);
+                }
+            }
+            MaquinaGold maquina = montarMaquina(empresaId, arquivo.getName(), gold);
+            String chave = empresaId + "|" + normalizar(maquina.getIdentificador());
+            destino.putIfAbsent(chave, maquina);
+        } catch (IOException e) {
+            // IOException: arquivo Gold ilegível ou com JSON inválido (ex.: ETL ainda gravando). Pula só ele.
+            System.err.println("[AVISO] Gold ilegível (" + arquivo.getPath() + "): " + e.getMessage());
+        }
+    }
+
+    private void lerMaquinaSilverLocal(String pastaEmpresaPadrao, File arquivo, Map<String, MaquinaGold> destino) {
+        try {
+            String conteudo = Files.readString(arquivo.toPath(), StandardCharsets.UTF_8);
+            String empresaId = pastaEmpresaPadrao;
+            String empresaNome = null;
+            String identificador = null;
+            String nomeMaquina = null;
+
+            try (CSVParser parser = CSVFormat.DEFAULT.builder().setDelimiter(';')
+                    .setHeader().setSkipHeaderRecord(true).setIgnoreSurroundingSpaces(true)
+                    .build().parse(new StringReader(conteudo))) {
+                Map<String, Integer> colunas = parser.getHeaderMap();
+                for (CSVRecord linha : parser) {
+                    if (Formatador.textoVazio(empresaId) && colunas.containsKey("empresa_id")) {
+                        String valor = linha.get("empresa_id");
+                        if (!Formatador.textoVazio(valor)) {
+                            empresaId = nomeSeguro(valor.trim());
+                        }
+                    }
+                    if (empresaNome == null && colunas.containsKey("empresa_nome")) {
+                        String valor = linha.get("empresa_nome");
+                        if (!Formatador.textoVazio(valor)) {
+                            empresaNome = valor.trim();
+                        }
+                    }
+                    if (identificador == null && colunas.containsKey("identifier")) {
+                        String valor = linha.get("identifier");
+                        if (!Formatador.textoVazio(valor)) {
+                            identificador = valor.trim();
+                        }
+                    }
+                    if (nomeMaquina == null && colunas.containsKey("vm_nome")) {
+                        String valor = linha.get("vm_nome");
+                        if (!Formatador.textoVazio(valor)) {
+                            nomeMaquina = valor.trim();
+                        }
+                    }
+                    if (identificador != null && empresaNome != null) {
+                        break;
+                    }
+                }
+            }
+
+            if (Formatador.textoVazio(empresaId)) {
+                empresaId = "local";
+            }
+            if (Formatador.textoVazio(identificador)) {
                 String nomeArquivo = arquivo.getName();
-                if (!nomeArquivo.endsWith("_sistema.json")) {
-                    continue; // ignora o indice_maquinas.json da empresa
-                }
-                try {
-                    JsonNode gold = objectMapper.readTree(arquivo);
-                    maquinas.add(montarMaquina(pasta.getName(), nomeArquivo, gold));
-                } catch (IOException e) {
-                    // IOException: arquivo Gold ilegível ou com JSON inválido (ex.: ETL ainda gravando). Pula só ele.
-                    System.err.println("[AVISO] Gold ilegível (" + arquivo.getPath() + "): " + e.getMessage());
-                }
+                identificador = nomeArquivo.substring(0, nomeArquivo.length() - 12); // remove "_sistema.csv"
             }
+
+            String chave = empresaId + "|" + normalizar(identificador);
+            destino.putIfAbsent(chave, new MaquinaGold(empresaId, empresaNome, identificador, nomeMaquina));
+        } catch (IOException | IllegalArgumentException e) {
+            System.err.println("[AVISO] Silver ilegível (" + arquivo.getPath() + "): " + e.getMessage());
         }
-        return maquinas;
     }
 
     /** Monta a MaquinaGold com os dados do próprio JSON (usa o nome do arquivo se o JSON não trouxer o identificador). */
