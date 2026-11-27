@@ -65,18 +65,26 @@ public class Jira {
 
     /** Cria o chamado e devolve a chave dele (ex.: TRK-123). */
     public String criarIssue(Regra regra, Nivel nivel, Double valor) throws IOException, InterruptedException {
-        // Prioridade: crítico vira "Highest"; moderado vira "Medium".
         String nomePrioridade = "Medium";
-        if (nivel == Nivel.CRITICO) {
+        if (nivel == Nivel.CRITICO || nivel == Nivel.POSSIVEL_DOWNTIME) {
             nomePrioridade = "Highest";
         }
 
         String titulo = "[" + nivel.name() + "] " + regra.getComponente() + " em " + regra.getInstancia();
-        String descricao = "Instância: " + regra.getInstancia() + "\n"
-                + "Componente: " + regra.getComponente() + "\n"
-                + "Valor medido: " + Formatador.decimal(valor, 2) + " " + regra.getUnidade() + "\n"
-                + "Limite moderado: " + Formatador.decimal(regra.getModerado(), 1)
-                + " | crítico: " + Formatador.decimal(regra.getCritico(), 1);
+        String descricao;
+        if (nivel == Nivel.POSSIVEL_DOWNTIME) {
+            descricao = "Instância: " + regra.getInstancia() + "\n"
+                    + "Componente: " + regra.getComponente() + "\n"
+                    + "Status: Possível downtime detectado\n"
+                    + "Tempo sem novas atualizações: " + Formatador.decimal(valor, 0) + " " + regra.getUnidade() + "\n"
+                    + "Limite configurado: " + Formatador.decimal(regra.getCritico(), 0) + " " + regra.getUnidade();
+        } else {
+            descricao = "Instância: " + regra.getInstancia() + "\n"
+                    + "Componente: " + regra.getComponente() + "\n"
+                    + "Valor medido: " + Formatador.decimal(valor, 2) + " " + regra.getUnidade() + "\n"
+                    + "Limite moderado: " + Formatador.decimal(regra.getModerado(), 1)
+                    + " | crítico: " + Formatador.decimal(regra.getCritico(), 1);
+        }
 
         // Monta o corpo da requisição usando os DTOs (o Jackson transforma em JSON ao enviar).
         IssueFieldsDto campos = new IssueFieldsDto(
