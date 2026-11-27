@@ -1,5 +1,7 @@
 package school.sptech.config;
 
+import java.nio.file.Path;
+
 // Utilitário próprio do projeto (validação de texto sem métodos prontos).
 import school.sptech.util.Formatador;
 
@@ -38,7 +40,13 @@ public class Config {
     // Pasta local com o Gold gerado pelo ETL (GOLD_DIR_LOCAL).
     private String goldDirLocal;
 
-    // Caminho do arquivo alertas.json gerado por este programa (ALERTAS_JSON).
+    // Pasta local com o Silver gerado pelo ETL (SILVER_DIR_LOCAL).
+    private String silverDirLocal;
+
+    // Pasta base local onde será gravado <empresa>/alertas.json (ALERTAS_DIR_LOCAL).
+    private String alertasDirLocal;
+
+    // Caminho legado de arquivo único (ALERTAS_JSON), mantido para compatibilidade.
     private String alertasJson;
     private String alertasS3Key;
 
@@ -48,7 +56,7 @@ public class Config {
     // Reservado para uso futuro (JANELA_MINUTOS): a lógica atual ainda não utiliza.
     private Integer janelaMinutos;
 
-    // Reservado para uso futuro (TELEMETRIA_MAX_MINUTOS): a lógica atual ainda não utiliza.
+    // Minutos máximos sem novas atualizações de telemetria antes de marcar possível downtime (TELEMETRIA_MAX_MINUTOS).
     private Integer telemetriaMaxMinutos;
 
     // Intervalo entre ciclos no modo --loop (INTERVALO_MINUTOS).
@@ -109,25 +117,62 @@ public class Config {
         String urlPadrao = "jdbc:mysql://" + host + ":" + porta + "/" + nome
                 + "?useSSL=false&allowPublicKeyRetrieval=true&connectTimeout=5000";
 
+        String goldDir = env("GOLD_DIR_LOCAL", "/home/ubuntu/TrackCommerce-Captura/track-commerce/gold");
+        String silverPadrao = Path.of(goldDir).resolveSibling("silver").toString();
+        String prefixoGold = env("GOLD_PREFIX", "track-commerce/gold");
+
         Config config = new Config();
         config.setDbUrl(env("DB_URL", urlPadrao));
         config.setDbUser(env("DB_USER", "root"));
         config.setDbPass(env("DB_PASS", ""));
         config.setAwsBucket(env("AWS_BUCKET", ""));
         config.setAwsRegion(env("AWS_REGION", "us-east-1"));
-        config.setGoldPrefix(env("GOLD_PREFIX", "track-commerce/gold"));
-        config.setGoldDirLocal(env("GOLD_DIR_LOCAL", "/home/ubuntu/TrackCommerce-Captura/track-commerce/gold"));
+        config.setGoldPrefix(prefixoGold);
+        config.setGoldDirLocal(goldDir);
+        config.setSilverDirLocal(env("SILVER_DIR_LOCAL", silverPadrao));
+        config.setAlertasDirLocal(env("ALERTAS_DIR_LOCAL", goldDir));
         config.setAlertasJson(env("ALERTAS_JSON", "./track-commerce/gold/alertas.json"));
-        config.setAlertasS3Key(env("ALERTAS_S3_KEY", config.getGoldPrefix() + "/alertas.json"));
+        config.setAlertasS3Key(env("ALERTAS_S3_KEY", normalizarPrefixo(prefixoGold).isEmpty()
+                ? "alertas.json" : normalizarPrefixo(prefixoGold) + "/alertas.json"));
         config.setAlertasPadraoJson(env("ALERTAS_PADRAO_JSON", "./alertas_padrao.json"));
         config.setJanelaMinutos(envInteiro("JANELA_MINUTOS", 15));
-        config.setTelemetriaMaxMinutos(envInteiro("TELEMETRIA_MAX_MINUTOS", 30));
+        Integer downtimePadrao = envInteiro("DOWNTIME_MINUTOS", 9);
+        config.setTelemetriaMaxMinutos(envInteiro("TELEMETRIA_MAX_MINUTOS", downtimePadrao));
         config.setIntervaloMinutos(envInteiro("INTERVALO_MINUTOS", 60));
         config.setModoOffline(envBooleano("MODO_OFFLINE", false));
         config.setUsarBanco(envBooleano("USAR_BANCO", false));
         config.setUsarS3(envBooleano("USAR_S3", true));
         config.setUsarJira(envBooleano("USAR_JIRA", false));
         return config;
+    }
+
+    /** Caminho local do alertas.json de uma empresa: <alertasDirLocal>/<pastaEmpresa>/alertas.json. */
+    public Path caminhoAlertasEmpresa(String pastaEmpresa) {
+        return Path.of(alertasDirLocal, pastaEmpresa, "alertas.json");
+    }
+
+    /** Chave S3 do alertas.json de uma empresa: <goldPrefix>/<pastaEmpresa>/alertas.json (ou <pastaEmpresa>/alertas.json se prefixo vazio). */
+    public String chaveAlertasS3Empresa(String pastaEmpresa) {
+        String prefixo = normalizarPrefixo(goldPrefix);
+        if (prefixo.isEmpty()) {
+            return pastaEmpresa + "/alertas.json";
+        }
+        return prefixo + "/" + pastaEmpresa + "/alertas.json";
+    }
+
+    /** Remove barras extras do final de um prefixo S3. */
+    public static String normalizarPrefixo(String prefixo) {
+        if (Formatador.textoVazio(prefixo)) {
+            return "";
+        }
+        String limpo = prefixo.trim();
+        while (limpo.endsWith("/")) {
+            limpo = limpo.substring(0, limpo.length() - 1);
+        }
+        while (limpo.startsWith("/")) {
+            limpo = limpo.substring(1);
+        }
+        return limpo;
     }
 
     /** O banco só é usado fora do modo offline e quando o USAR_BANCO está ligado. */
@@ -252,6 +297,22 @@ public class Config {
 
     public void setGoldDirLocal(String goldDirLocal) {
         this.goldDirLocal = goldDirLocal;
+    }
+
+    public String getSilverDirLocal() {
+        return silverDirLocal;
+    }
+
+    public void setSilverDirLocal(String silverDirLocal) {
+        this.silverDirLocal = silverDirLocal;
+    }
+
+    public String getAlertasDirLocal() {
+        return alertasDirLocal;
+    }
+
+    public void setAlertasDirLocal(String alertasDirLocal) {
+        this.alertasDirLocal = alertasDirLocal;
     }
 
     public String getAlertasS3Key() { return alertasS3Key; }
