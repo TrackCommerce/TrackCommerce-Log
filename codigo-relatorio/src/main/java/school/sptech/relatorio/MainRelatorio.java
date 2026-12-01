@@ -12,17 +12,21 @@ import school.sptech.relatorio.service.PdfGeneratorService;
 import java.nio.file.Path;
 import java.time.LocalDateTime;
 import java.time.YearMonth;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
 /**
- * Ponto de entrada CLI do gerador mensal de relatórios em PDF (agendado via cron).
+ * Ponto de entrada CLI do gerador mensal de relatórios consolidados por empresa (agendado via cron).
+ * Gera 1 PDF consolidado abrangendo TODOS os servidores de cada empresa no mês anterior fechado
+ * e publica em s3://<AWS_BUCKET_GOLD>/<id_empresa>/relatorios/<YYYY-MM>.pdf.
  *
- * Exemplos de uso:
+ * Exemplos:
  *   java -jar track-relatorio.jar
  *   java -jar track-relatorio.jar --mes 2026-11
- *   java -jar track-relatorio.jar --offline --mes 2026-11 --alertas-local ./alertas.json --saida-local ./relatorios-gerados
+ *   java -jar track-relatorio.jar --offline --mes 2026-11 --alertas-local ./alertas.json --gold-local ./gold --saida-local ./relatorios-gerados
  */
 public class MainRelatorio {
 
@@ -67,7 +71,7 @@ public class MainRelatorio {
 
         boolean gravarLocal = config.isModoOffline() || !config.s3Ativo() || salvarLocalForcado;
 
-        System.out.println("=== TrackCommerce — Gerador Mensal de Relatórios (PDF) ===");
+        System.out.println("=== TrackCommerce — Gerador Mensal Consolidado por Empresa (PDF) ===");
         System.out.println("Competência alvo: " + mesAlvo + " (" + CalculadoraMetricasService.formatarMesRotulo(mesAlvo) + ")");
         System.out.println("Modo offline: " + config.isModoOffline()
                 + " | MySQL: " + config.bancoAtivo()
@@ -82,47 +86,63 @@ public class MainRelatorio {
         int erros = 0;
 
         try (DadosRelatorioService dados = new DadosRelatorioService(config)) {
-            JsonNode alertasJson = dados.lerAlertasJson();
-            if (alertasJson == null) {
-                System.out.println("[AVISO] alertas.json não encontrado (S3/local). Relatórios serão gerados sem ocorrências.");
-            }
+            JsonNode alertasGlobalFallback = config.bancoAtivo() ? null : dados.lerAlertasJsonGlobal();
+            List<InstanciaInfo> instancias = dados.listarInstanciasAtivas(alertasGlobalFallback);
 
-            List<InstanciaInfo> instancias = dados.listarInstanciasAtivas(alertasJson);
             if (instancias.isEmpty()) {
                 System.out.println("[AVISO] Nenhuma instância encontrada para geração de relatório.");
                 return;
             }
 
-            Map<String, JsonNode> cachePricingPorEmpresa = new HashMap<>();
-
+            // Agrupa todas as instâncias por idEmpresa (1 PDF consolidado por empresa)
+            Map<String, List<InstanciaInfo>> porEmpresa = new LinkedHashMap<>();
             for (InstanciaInfo inst : instancias) {
+                porEmpresa.computeIfAbsent(inst.getIdEmpresa(), k -> new ArrayList<>()).add(inst);
+            }
+
+            for (Map.Entry<String, List<InstanciaInfo>> entrada : porEmpresa.entrySet()) {
+                String idEmpresa = entrada.getKey();
+                List<InstanciaInfo> frota = entrada.getValue();
+                String nomeEmpresa = frota.get(0).getEmpresa();
+
                 try {
-                    String idEmp = inst.getIdEmpresa();
-                    String idCan = inst.getIdentificadorCanonico();
+                    JsonNode alertasEmpresa = dados.lerAlertasEmpresa(idEmpresa);
+                    if (alertasEmpresa == null) {
+                        alertasEmpresa = alertasGlobalFallback;
+                    }
+                    JsonNode pricingJson = dados.lerPricingEmpresa(idEmpresa);
 
-                    JsonNode atualJson = dados.lerAtualInstancia(idEmp, idCan);
-                    JsonNode pricingJson = cachePricingPorEmpresa.computeIfAbsent(idEmp, dados::lerPricingEmpresa);
+                    Map<String, JsonNode> atualPorInstancia = new HashMap<>();
+                    for (InstanciaInfo inst : frota) {
+                        JsonNode atual = dados.lerAtualInstancia(idEmpresa, inst.getIdentificadorCanonico());
+                        if (atual != null) {
+                            atualPorInstancia.put(inst.getIdentificadorCanonico(), atual);
+                        }
+                    }
 
-                    ResumoRelatorio resumo = calculadora.calcularMesFechado(
-                            inst, mesAlvo, alertasJson, atualJson, pricingJson, agora);
+                    ResumoRelatorio resumo = calculadora.calcularEmpresaMesFechado(
+                            idEmpresa, nomeEmpresa, frota, mesAlvo,
+                            alertasEmpresa, atualPorInstancia, pricingJson, agora);
 
                     String xhtml = htmlBuilder.construirXhtml(resumo);
                     byte[] pdfBytes = pdfService.gerarPdf(xhtml);
 
                     if (gravarLocal) {
-                        Path caminhoLocal = dados.salvarPdfLocal(idEmp, idCan, mesAlvo.toString(), pdfBytes);
-                        System.out.println("[OK][LOCAL] " + inst.getNome() + " -> " + caminhoLocal + " (" + pdfBytes.length + " bytes)");
+                        Path caminhoLocal = dados.salvarPdfEmpresaLocal(idEmpresa, mesAlvo.toString(), pdfBytes);
+                        System.out.println("[OK][LOCAL] Empresa " + idEmpresa + " (" + nomeEmpresa + ", "
+                                + frota.size() + " srv) -> " + caminhoLocal + " (" + pdfBytes.length + " bytes)");
                     }
 
                     if (config.s3Ativo()) {
-                        String destinoS3 = dados.enviarPdfS3(idEmp, idCan, mesAlvo.toString(), pdfBytes);
-                        System.out.println("[OK][S3]    " + inst.getNome() + " -> " + destinoS3 + " (" + pdfBytes.length + " bytes)");
+                        String destinoS3 = dados.enviarPdfEmpresaS3(idEmpresa, mesAlvo.toString(), pdfBytes);
+                        System.out.println("[OK][S3]    Empresa " + idEmpresa + " (" + nomeEmpresa + ", "
+                                + frota.size() + " srv) -> " + destinoS3 + " (" + pdfBytes.length + " bytes)");
                     }
 
                     gerados++;
                 } catch (Exception e) {
                     erros++;
-                    System.err.println("[ERRO] Falha ao gerar relatório da instância '" + inst.getNome() + "': " + e.getMessage());
+                    System.err.println("[ERRO] Falha ao gerar relatório da empresa " + idEmpresa + ": " + e.getMessage());
                     e.printStackTrace(System.err);
                 }
             }
@@ -132,7 +152,7 @@ public class MainRelatorio {
             System.exit(1);
         }
 
-        System.out.println("=== Concluído: " + gerados + " relatório(s) gerado(s), " + erros + " erro(s) ===");
+        System.out.println("=== Concluído: " + gerados + " relatório(s) consolidado(s) gerado(s), " + erros + " erro(s) ===");
         if (erros > 0) {
             System.exit(2);
         }

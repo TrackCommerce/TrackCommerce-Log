@@ -3,19 +3,10 @@ package school.sptech.relatorio.model;
 import java.util.List;
 
 /**
- * Modelo consolidado com todas as métricas mensais usadas para renderizar o HTML/PDF.
+ * Modelo consolidado com todas as métricas mensais de TODOS os servidores de uma empresa,
+ * incluindo downtime (POSSIVEL_DOWNTIME), ranking Top 5 e impacto financeiro (base pricing.py em US$).
  */
 public class ResumoRelatorio {
-
-    public static class FichaTecnica {
-        public String os;
-        public Integer vcpus;
-        public Double ramTotalGb;
-        public Double discoTotalGb;
-        public Double usoAtualCpu;
-        public Double usoAtualRam;
-        public Double usoAtualDisco;
-    }
 
     public static class ComponenteStats {
         public String chave;
@@ -40,14 +31,46 @@ public class ResumoRelatorio {
         public int quadrados;
     }
 
-    public static class FinanceiroMensal {
-        public int diasApurados;
-        public Double custoMensalEstimado;
-        public double impactoTotalDowntime;
-        public double downtimeMinutos;
+    public static class ServidorResumo {
+        public int posicaoRanking;
+        public String nome;
+        public String identificador;
+        public String specsResumo;
+        public String farolCor;
+        public String farolStatus;
+        public int totalAlertas;
+        public int criticos;
+        public int avisos;
+        public int abertos;
+        public int qtdDowntime;
+        public double downtimeMin;
+        public String downtimeTexto;
+        public double disponibilidadePct;
+        // Dados financeiros em US$ (base pricing.py)
+        public double custoMensalUsd;
+        public double custoInfraDowntimeUsd;
+        public double prejuizoDowntimeUsd;
+        public double impactoTotalUsd;
+        public double avgEstablished;
+        public Double valorPorEstablishedUsd;
+        public String origemFinanceira;
+    }
+
+    public static class FinanceiroEmpresa {
+        public boolean possuiDados;
+        public int instanciasApuradas;
+        public int diasPricingApurados;
+        public double custoMensalFrotaUsd;
+        public double custoInfraDowntimeUsd;
+        public double prejuizoDowntimeUsd;
+        public double impactoTotalUsd;
+        public double pctImpactoSobreCustoMensal;
+        public double avgEstablishedFrota;
+        public String baseCalculoTexto;
     }
 
     public static class IncidenteResumo {
+        public String servidor;
         public String dataInicio;
         public String duracaoTexto;
         public String componente;
@@ -55,21 +78,36 @@ public class ResumoRelatorio {
         public String severidade;
         public String status;
         public String chaveJira;
+        public boolean ehDowntime;
     }
 
-    public InstanciaInfo instancia;
+    // Identificação da empresa e competência
+    public String idEmpresa;
+    public String empresa;
     public String mesCodigo;      // YYYY-MM
     public String mesRotulo;      // ex.: Novembro/2026
     public String periodoInicio;  // DD/MM/YYYY
     public String periodoFim;     // DD/MM/YYYY
     public String emitidoEm;      // DD/MM/YYYY HH:mm
 
-    public FichaTecnica fichaTecnica;
+    // Frota
+    public int totalServidores;
+    public int servidoresEstaveis;
+    public int servidoresAtencao;
+    public int servidoresCriticos;
+
+    // Farol geral da empresa
     public String farolCor;       // verde | amarelo | vermelho
     public String farolStatus;    // Estável | Atenção | Crítico
     public String farolResumo;
 
-    public double estabilidadePct;
+    // KPIs consolidados da empresa
+    public double disponibilidadeMediaPct;
+    public double downtimeTotalMin;
+    public String downtimeTotalTexto;
+    public int totalQuedasDowntime;
+    public int servidoresComDowntime;
+
     public int totalAlertas;
     public int criticos;
     public int avisos;
@@ -82,11 +120,17 @@ public class ResumoRelatorio {
     public String tendenciaTitulo;
     public String tendenciaTexto;
 
+    // Detalhamentos
     public List<ComponenteStats> componentes;
     public List<SegmentoWaffle> waffleComponentes;
     public List<SegmentoWaffle> waffleTempo;
     public boolean semAlertas;
-    public FinanceiroMensal financeiro;
+
+    public FinanceiroEmpresa financeiro;
+    public List<ServidorResumo> top5Servidores;
+    public double concentracaoTop5Pct;
+    public List<ServidorResumo> servidoresFinanceiro;
+
     public List<String> destaques;
     public List<String> recomendacoes;
     public List<IncidenteResumo> incidentes;

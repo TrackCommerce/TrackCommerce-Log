@@ -130,16 +130,21 @@ public class GoldReader {
     }
 
     /**
-     * Prioridade: JSON Gold; caso não exista, CSV Silver da mesma máquina.
+     * Prioridade:
+     *  1) JSON Gold no formato novo do ETL (<empresa>/<id>/atual.json -> historico/<data_referencia>.json ou dashboard.json);
+     *  2) JSON Gold legado (<empresa>/<id>_sistema.json);
+     *  3) CSV Silver legado (<empresa>/<id>_sistema.csv).
      * Não faz fallback em erros de autenticação/permissão do S3, evitando analisar dados desatualizados.
      */
     public JsonNode ler(String empresaId, String identificador) throws IOException {
         String pasta = nomeSeguro(empresaId);
-        String base = nomeSeguro(normalizar(identificador)) + "_sistema";
+        String idNorm = nomeSeguro(normalizar(identificador));
+        String base = idNorm + "_sistema";
         String prefixoGold = Config.normalizarPrefixo(config.getGoldPrefix());
-        String chaveJson = prefixoGold.isEmpty()
+        String chaveJsonLegadoPrefixo = prefixoGold.isEmpty()
                 ? pasta + "/" + base + ".json"
                 : prefixoGold + "/" + pasta + "/" + base + ".json";
+        String chaveJsonLegadoRaiz = pasta + "/" + base + ".json";
         String prefixoSilver = Config.normalizarPrefixo(
                 System.getenv().getOrDefault("SILVER_PREFIX", "track-commerce/silver"));
         String chaveCsv = prefixoSilver.isEmpty()
@@ -147,19 +152,34 @@ public class GoldReader {
                 : prefixoSilver + "/" + pasta + "/" + base + ".csv";
 
         if (s3Client != null) {
-            byte[] json = baixarSeExistir(chaveJson);
+            JsonNode goldNovo = lerGoldEstruturadoS3(pasta, idNorm, prefixoGold);
+            if (goldNovo != null) {
+                return goldNovo;
+            }
+            byte[] json = baixarSeExistir(chaveJsonLegadoPrefixo);
             if (json != null) {
-                System.out.println("[METRICAS] JSON Gold: " + chaveJson);
+                System.out.println("[METRICAS] JSON Gold: " + chaveJsonLegadoPrefixo);
                 return objectMapper.readTree(json);
+            }
+            if (!chaveJsonLegadoRaiz.equals(chaveJsonLegadoPrefixo)) {
+                json = baixarSeExistir(chaveJsonLegadoRaiz);
+                if (json != null) {
+                    System.out.println("[METRICAS] JSON Gold: " + chaveJsonLegadoRaiz);
+                    return objectMapper.readTree(json);
+                }
             }
             byte[] csv = baixarSeExistir(chaveCsv);
             if (csv != null) {
                 System.out.println("[METRICAS] CSV Silver: " + chaveCsv);
                 return csvParaGold(new String(csv, StandardCharsets.UTF_8));
             }
-            throw new IOException("Nenhum JSON Gold ou CSV Silver no S3: " + chaveJson + " | " + chaveCsv);
+            throw new IOException("Nenhum JSON Gold ou CSV Silver no S3 para " + pasta + "/" + idNorm);
         }
 
+        JsonNode goldNovoLocal = lerGoldEstruturadoLocal(pasta, idNorm);
+        if (goldNovoLocal != null) {
+            return goldNovoLocal;
+        }
         Path gold = Path.of(config.getGoldDirLocal(), pasta, base + ".json");
         if (Files.isRegularFile(gold)) {
             System.out.println("[METRICAS] JSON local: " + gold);
@@ -182,6 +202,169 @@ public class GoldReader {
             return csvParaGold(Files.readString(silverRaiz, StandardCharsets.UTF_8));
         }
         throw new IOException("Sem JSON Gold ou CSV Silver local para " + identificador);
+    }
+
+    /**
+     * Lê o formato estruturado do ETL novo no S3:
+     *   <empresa>/<id>/atual.json -> resolve data_referencia -> <empresa>/<id>/historico/<YYYY-MM-DD>.json
+     * (tenta na raiz do bucket e também sob GOLD_PREFIX, com fallback para dashboard.json / atual.json).
+     */
+    private JsonNode lerGoldEstruturadoS3(String pasta, String idNorm, String prefixoGold) throws IOException {
+        List<String> bases = new ArrayList<>();
+        bases.add(pasta + "/" + idNorm);
+        if (!prefixoGold.isEmpty()) {
+            bases.add(prefixoGold + "/" + pasta + "/" + idNorm);
+        }
+
+        for (String baseDir : bases) {
+            String chaveAtual = baseDir + "/atual.json";
+            byte[] bytesAtual = baixarSeExistir(chaveAtual);
+            JsonNode atualNode = bytesAtual != null ? objectMapper.readTree(bytesAtual) : null;
+
+            String dataRef = extrairDataReferencia(atualNode);
+            if (!Formatador.textoVazio(dataRef)) {
+                String chaveHist = baseDir + "/historico/" + dataRef + ".json";
+                byte[] bytesHist = baixarSeExistir(chaveHist);
+                if (bytesHist != null) {
+                    System.out.println("[METRICAS] JSON Gold (historico): " + chaveHist);
+                    return objectMapper.readTree(bytesHist);
+                }
+            }
+
+            String chaveDash = baseDir + "/dashboard.json";
+            byte[] bytesDash = baixarSeExistir(chaveDash);
+            if (bytesDash != null) {
+                System.out.println("[METRICAS] JSON Gold (dashboard): " + chaveDash);
+                return garantirHistoricoNoGold(objectMapper.readTree(bytesDash));
+            }
+
+            if (atualNode != null) {
+                System.out.println("[METRICAS] JSON Gold (atual): " + chaveAtual);
+                return garantirHistoricoNoGold(atualNode);
+            }
+        }
+        return null;
+    }
+
+    /** Lê o formato estruturado do ETL novo na pasta local (<goldDirLocal>/<empresa>/<id>/...). */
+    private JsonNode lerGoldEstruturadoLocal(String pasta, String idNorm) throws IOException {
+        Path pastaInst = Path.of(config.getGoldDirLocal(), pasta, idNorm);
+        if (!Files.isDirectory(pastaInst)) {
+            return null;
+        }
+        Path arqAtual = pastaInst.resolve("atual.json");
+        JsonNode atualNode = Files.isRegularFile(arqAtual)
+                ? objectMapper.readTree(Files.readAllBytes(arqAtual))
+                : null;
+
+        String dataRef = extrairDataReferencia(atualNode);
+        if (!Formatador.textoVazio(dataRef)) {
+            Path arqHist = pastaInst.resolve("historico").resolve(dataRef + ".json");
+            if (Files.isRegularFile(arqHist)) {
+                System.out.println("[METRICAS] JSON local (historico): " + arqHist);
+                return objectMapper.readTree(Files.readAllBytes(arqHist));
+            }
+        }
+
+        Path arqDash = pastaInst.resolve("dashboard.json");
+        if (Files.isRegularFile(arqDash)) {
+            System.out.println("[METRICAS] JSON local (dashboard): " + arqDash);
+            return garantirHistoricoNoGold(objectMapper.readTree(Files.readAllBytes(arqDash)));
+        }
+
+        if (atualNode != null) {
+            System.out.println("[METRICAS] JSON local (atual): " + arqAtual);
+            return garantirHistoricoNoGold(atualNode);
+        }
+        return null;
+    }
+
+    private String extrairDataReferencia(JsonNode node) {
+        if (node == null) {
+            return null;
+        }
+        String dataRef = textoOuNulo(node.path("maquina").path("data_referencia"));
+        if (!Formatador.textoVazio(dataRef)) {
+            return dataRef.trim();
+        }
+        String ultimo = textoOuNulo(node.path("maquina").path("ultimo_registro"));
+        if (!Formatador.textoVazio(ultimo) && ultimo.trim().length() >= 10) {
+            return ultimo.trim().substring(0, 10);
+        }
+        return null;
+    }
+
+    /**
+     * Quando o Gold carregado é dashboard.json ou atual.json (sem array cpu.historico),
+     * sintetiza um ponto em historico a partir do snapshot atual (e/ou janelas_15m)
+     * para manter avaliação de alertas e detecção de POSSIVEL_DOWNTIME funcionais.
+     */
+    private JsonNode garantirHistoricoNoGold(JsonNode node) {
+        if (!(node instanceof ObjectNode raiz)) {
+            return node;
+        }
+        if (raiz.path("cpu").path("historico").isArray() && raiz.path("cpu").path("historico").size() > 0) {
+            return raiz;
+        }
+
+        String tsUltimo = textoOuNulo(raiz.path("maquina").path("ultimo_registro"));
+        JsonNode hist15m = raiz.path("janelas_15m").path("historico_15m");
+
+        if (hist15m.isArray() && hist15m.size() > 0) {
+            ArrayNode cpuHist = obterOuCriarHistorico(raiz, "cpu");
+            ArrayNode ramHist = obterOuCriarHistorico(raiz, "ram");
+            ArrayNode discoHist = obterOuCriarHistorico(raiz, "disco");
+            ArrayNode redeHist = obterOuCriarHistorico(raiz, "rede");
+
+            for (JsonNode reg : hist15m) {
+                String ts = textoOuNulo(reg.path("timestamp"));
+                if (Formatador.textoVazio(ts)) continue;
+                adicionarPontoSeNumero(cpuHist, ts, "cpu_percent", reg.path("cpu_percent"));
+                adicionarPontoSeNumero(ramHist, ts, "ram_percent", reg.path("ram_percent"));
+                ObjectNode dPonto = discoHist.addObject().put("timestamp", ts);
+                copiarSeNumero(dPonto, "disco_percent", reg.path("disco_percent"));
+                if (reg.path("disco_leitura_mb_s").isNumber()) {
+                    dPonto.put("disco_leitura_bytes_s", reg.path("disco_leitura_mb_s").asDouble() * 1_000_000.0);
+                }
+                if (reg.path("disco_escrita_mb_s").isNumber()) {
+                    dPonto.put("disco_escrita_bytes_s", reg.path("disco_escrita_mb_s").asDouble() * 1_000_000.0);
+                }
+                ObjectNode rPonto = redeHist.addObject().put("timestamp", ts);
+                if (reg.path("rede_download_mb_m").isNumber()) {
+                    rPonto.put("rede_download_bytes_s", (reg.path("rede_download_mb_m").asDouble() * 1_048_576.0) / 60.0);
+                }
+                if (reg.path("rede_upload_mb_m").isNumber()) {
+                    rPonto.put("rede_upload_bytes_s", (reg.path("rede_upload_mb_m").asDouble() * 1_048_576.0) / 60.0);
+                }
+            }
+            return raiz;
+        }
+
+        if (!Formatador.textoVazio(tsUltimo)) {
+            adicionarPontoSeNumero(obterOuCriarHistorico(raiz, "cpu"), tsUltimo, "cpu_percent", raiz.path("cpu").path("atual").path("uso_percent"));
+            adicionarPontoSeNumero(obterOuCriarHistorico(raiz, "ram"), tsUltimo, "ram_percent", raiz.path("ram").path("atual").path("uso_percent"));
+            adicionarPontoSeNumero(obterOuCriarHistorico(raiz, "disco"), tsUltimo, "disco_percent", raiz.path("disco").path("atual").path("uso_percent"));
+        }
+        return raiz;
+    }
+
+    private ArrayNode obterOuCriarHistorico(ObjectNode raiz, String secao) {
+        JsonNode secNode = raiz.get(secao);
+        ObjectNode secObj = (secNode instanceof ObjectNode) ? (ObjectNode) secNode : raiz.putObject(secao);
+        JsonNode hist = secObj.get("historico");
+        return (hist instanceof ArrayNode) ? (ArrayNode) hist : secObj.putArray("historico");
+    }
+
+    private void adicionarPontoSeNumero(ArrayNode destino, String ts, String campo, JsonNode valor) {
+        if (valor != null && valor.isNumber()) {
+            destino.addObject().put("timestamp", ts).put(campo, valor.asDouble());
+        }
+    }
+
+    private void copiarSeNumero(ObjectNode destino, String campo, JsonNode valor) {
+        if (valor != null && valor.isNumber()) {
+            destino.put(campo, valor.asDouble());
+        }
     }
 
     private String obterDirSilverLocal() {
@@ -343,6 +526,14 @@ public class GoldReader {
                     for (File arquivo : arquivos) {
                         if (arquivo.isFile() && arquivo.getName().endsWith("_sistema.json")) {
                             lerMaquinaGoldLocal(entrada.getName(), arquivo, maquinasPorChave);
+                        } else if (arquivo.isDirectory()) {
+                            File atual = new File(arquivo, "atual.json");
+                            File dash = new File(arquivo, "dashboard.json");
+                            if (atual.isFile()) {
+                                lerMaquinaGoldLocal(entrada.getName(), atual, maquinasPorChave);
+                            } else if (dash.isFile()) {
+                                lerMaquinaGoldLocal(entrada.getName(), dash, maquinasPorChave);
+                            }
                         }
                     }
                 } else if (entrada.isFile() && entrada.getName().endsWith("_sistema.json")) {
@@ -389,7 +580,11 @@ public class GoldReader {
                     empresaId = nomeSeguro(empresaId);
                 }
             }
-            MaquinaGold maquina = montarMaquina(empresaId, arquivo.getName(), gold);
+            String nomeBase = ("atual.json".equals(arquivo.getName()) || "dashboard.json".equals(arquivo.getName()))
+                    && arquivo.getParentFile() != null
+                    ? arquivo.getParentFile().getName()
+                    : arquivo.getName();
+            MaquinaGold maquina = montarMaquina(empresaId, nomeBase, gold);
             String chave = empresaId + "|" + normalizar(maquina.getIdentificador());
             destino.putIfAbsent(chave, maquina);
         } catch (IOException e) {
@@ -456,12 +651,15 @@ public class GoldReader {
         }
     }
 
-    /** Monta a MaquinaGold com os dados do próprio JSON (usa o nome do arquivo se o JSON não trouxer o identificador). */
+    /** Monta a MaquinaGold com os dados do próprio JSON (usa o nome do arquivo/pasta se o JSON não trouxer o identificador). */
     private MaquinaGold montarMaquina(String pastaEmpresa, String nomeArquivo, JsonNode gold) {
         String identificador = textoOuNulo(gold.path("maquina").path("identifier"));
         if (identificador == null) {
-            // "<identificador>_sistema.json" -> remove os 13 caracteres de "_sistema.json"
-            identificador = nomeArquivo.substring(0, nomeArquivo.length() - 13);
+            if (nomeArquivo.endsWith("_sistema.json") && nomeArquivo.length() > 13) {
+                identificador = nomeArquivo.substring(0, nomeArquivo.length() - 13);
+            } else {
+                identificador = nomeArquivo.replace(".json", "");
+            }
         }
         return new MaquinaGold(
                 pastaEmpresa,

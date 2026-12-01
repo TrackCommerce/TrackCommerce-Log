@@ -11,15 +11,23 @@ public class InstanciaInfo {
     private final String nome;
     private final String descricao;
     private final String identificador;
+    private final Double valorPorEstablished;
 
     public InstanciaInfo(Integer idInstancia, String idEmpresa, String empresa,
                          String nome, String descricao, String identificador) {
+        this(idInstancia, idEmpresa, empresa, nome, descricao, identificador, null);
+    }
+
+    public InstanciaInfo(Integer idInstancia, String idEmpresa, String empresa,
+                         String nome, String descricao, String identificador,
+                         Double valorPorEstablished) {
         this.idInstancia = idInstancia;
         this.idEmpresa = idEmpresa;
         this.empresa = empresa;
         this.nome = nome;
         this.descricao = descricao == null ? "" : descricao;
         this.identificador = identificador;
+        this.valorPorEstablished = valorPorEstablished;
     }
 
     public static String normalizarIdentificador(String valor) {
@@ -33,5 +41,6 @@ public class InstanciaInfo {
     public String getNome() { return nome; }
     public String getDescricao() { return descricao; }
     public String getIdentificador() { return identificador; }
+    public Double getValorPorEstablished() { return valorPorEstablished; }
     public String getIdentificadorCanonico() { return normalizarIdentificador(identificador); }
 }

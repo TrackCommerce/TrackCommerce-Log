@@ -30,7 +30,8 @@ import java.util.Map;
 
 /**
  * Responsável pela leitura de instâncias (MySQL com fallback via alertas.json),
- * leitura de JSONs do S3 Gold (com fallback local) e upload dos PDFs mensais no S3 Gold.
+ * leitura de JSONs do S3 Gold por empresa (<id_empresa>/alertas.json, pricing_history.json, atual.json)
+ * e upload do PDF mensal consolidado da empresa em <id_empresa>/relatorios/<YYYY-MM>.pdf.
  */
 public class DadosRelatorioService implements AutoCloseable {
 
@@ -56,10 +57,10 @@ public class DadosRelatorioService implements AutoCloseable {
     }
 
     /**
-     * Lista instâncias ativas do MySQL (alinhado ao Script_BD2.sql).
-     * Em modo offline ou caso o banco esteja inacessível, deriva a lista a partir de alertas.json.
+     * Lista instâncias ativas do MySQL (alinhado ao Script_BD2.sql, incluindo valor_por_established).
+     * Em modo offline ou caso o banco esteja inacessível, deriva a lista a partir de alertas.json local.
      */
-    public List<InstanciaInfo> listarInstanciasAtivas(JsonNode alertasJson) {
+    public List<InstanciaInfo> listarInstanciasAtivas(JsonNode alertasFallbackLocal) {
         if (config.bancoAtivo()) {
             List<InstanciaInfo> doBanco = consultarInstanciasNoBanco();
             if (!doBanco.isEmpty()) {
@@ -67,12 +68,13 @@ public class DadosRelatorioService implements AutoCloseable {
             }
             System.out.println("[DADOS] Nenhuma instância retornada do MySQL; usando fallback de alertas.json.");
         }
-        return derivarInstanciasDeAlertas(alertasJson);
+        return derivarInstanciasDeAlertas(alertasFallbackLocal);
     }
 
     private List<InstanciaInfo> consultarInstanciasNoBanco() {
         List<InstanciaInfo> lista = new ArrayList<>();
-        String sql = "SELECT i.id_instancia, i.fk_empresa, e.razao_social, i.nome, i.descricao, i.identificador "
+        String sql = "SELECT i.id_instancia, i.fk_empresa, e.razao_social, i.nome, i.descricao, "
+                + "i.identificador, i.valor_por_established "
                 + "FROM instancia i "
                 + "INNER JOIN empresa e ON e.id_empresa = i.fk_empresa "
                 + "WHERE i.ativo = 1 "
@@ -83,13 +85,16 @@ public class DadosRelatorioService implements AutoCloseable {
              ResultSet rs = ps.executeQuery()) {
 
             while (rs.next()) {
+                Object valObj = rs.getObject("valor_por_established");
+                Double valorEst = valObj != null ? rs.getDouble("valor_por_established") : null;
                 lista.add(new InstanciaInfo(
                         rs.getInt("id_instancia"),
                         String.valueOf(rs.getInt("fk_empresa")),
                         rs.getString("razao_social"),
                         rs.getString("nome"),
                         rs.getString("descricao"),
-                        rs.getString("identificador")
+                        rs.getString("identificador"),
+                        valorEst
                 ));
             }
             System.out.println("[DADOS] Instâncias ativas carregadas do MySQL: " + lista.size());
@@ -132,9 +137,12 @@ public class DadosRelatorioService implements AutoCloseable {
                 nome = uuid;
             }
             String descricao = texto(maq, "descricao");
+            Double valorEst = maq.has("valorPorEstablished") && maq.get("valorPorEstablished").isNumber()
+                    ? maq.get("valorPorEstablished").asDouble() : null;
+
             String chave = idEmpresa + "::" + InstanciaInfo.normalizarIdentificador(uuid);
             if (!porChave.containsKey(chave)) {
-                porChave.put(chave, new InstanciaInfo(sequencia++, idEmpresa, empresa, nome, descricao, uuid));
+                porChave.put(chave, new InstanciaInfo(sequencia++, idEmpresa, empresa, nome, descricao, uuid, valorEst));
             }
         }
         lista.addAll(porChave.values());
@@ -142,7 +150,8 @@ public class DadosRelatorioService implements AutoCloseable {
         return lista;
     }
 
-    public JsonNode lerAlertasJson() {
+    /** Lê o alertas.json local/global (usado como fallback de descoberta em modo offline). */
+    public JsonNode lerAlertasJsonGlobal() {
         List<String> chaves = new ArrayList<>();
         if (config.getAlertasS3Key() != null && !config.getAlertasS3Key().isBlank()) {
             chaves.add(limparChave(config.getAlertasS3Key()));
@@ -152,6 +161,29 @@ public class DadosRelatorioService implements AutoCloseable {
             chaves.add(limparChave(config.getGoldPrefix() + "/alertas.json"));
         }
         return lerJsonS3OuLocal(chaves, Paths.get(config.getAlertasJsonLocal()));
+    }
+
+    /**
+     * Lê o alertas.json específico da empresa (padrão real do codigo-log: <GOLD_PREFIX>/<id_empresa>/alertas.json
+     * ou <id_empresa>/alertas.json), mantendo fallback para o arquivo global/local em testes.
+     */
+    public JsonNode lerAlertasEmpresa(String idEmpresa) {
+        List<String> chaves = new ArrayList<>();
+        if (config.getGoldPrefix() != null && !config.getGoldPrefix().isBlank()) {
+            chaves.add(limparChave(config.getGoldPrefix() + "/" + idEmpresa + "/alertas.json"));
+        }
+        chaves.add(idEmpresa + "/alertas.json");
+        chaves.add("track-commerce/gold/" + idEmpresa + "/alertas.json");
+        if (config.getAlertasS3Key() != null && !config.getAlertasS3Key().isBlank()) {
+            chaves.add(limparChave(config.getAlertasS3Key()));
+        }
+        chaves.add("alertas.json");
+
+        Path localEmpresa = Paths.get(config.getGoldDirLocal(), idEmpresa, "alertas.json");
+        Path localFallback = Files.isRegularFile(localEmpresa)
+                ? localEmpresa
+                : Paths.get(config.getAlertasJsonLocal());
+        return lerJsonS3OuLocal(chaves, localFallback);
     }
 
     public JsonNode lerAtualInstancia(String idEmpresa, String idCanonico) {
@@ -178,31 +210,31 @@ public class DadosRelatorioService implements AutoCloseable {
     }
 
     /**
-     * Envia o PDF pronto para o S3 Gold em:
-     * <idEmpresa>/<idCanonico>/relatorios/<YYYY-MM>.pdf (com prefixo opcional GOLD_PREFIX).
+     * Envia o PDF mensal consolidado da empresa para o S3 Gold em:
+     * <idEmpresa>/relatorios/<YYYY-MM>.pdf (com prefixo opcional GOLD_PREFIX).
      */
-    public String enviarPdfS3(String idEmpresa, String idCanonico, String mesCodigo, byte[] pdfBytes) {
+    public String enviarPdfEmpresaS3(String idEmpresa, String mesCodigo, byte[] pdfBytes) {
         S3Client client = obterClienteS3();
         if (client == null) {
             return null;
         }
-        String chave = montarChaveComPrefixo(idEmpresa + "/" + idCanonico + "/relatorios/" + mesCodigo + ".pdf");
+        String chave = montarChaveComPrefixo(idEmpresa + "/relatorios/" + mesCodigo + ".pdf");
         PutObjectRequest req = PutObjectRequest.builder()
                 .bucket(config.getAwsBucketGold())
                 .key(chave)
                 .contentType("application/pdf")
-                .contentDisposition("attachment; filename=\"relatorio-" + idCanonico + "-" + mesCodigo + ".pdf\"")
+                .contentDisposition("attachment; filename=\"relatorio-empresa-" + idEmpresa + "-" + mesCodigo + ".pdf\"")
                 .build();
         client.putObject(req, RequestBody.fromBytes(pdfBytes));
         return "s3://" + config.getAwsBucketGold() + "/" + chave;
     }
 
     /**
-     * Salva o PDF em disco mantendo exatamente a mesma hierarquia de pastas do S3:
-     * <saidaLocal>/<idEmpresa>/<idCanonico>/relatorios/<YYYY-MM>.pdf
+     * Salva o PDF mensal consolidado da empresa em disco mantendo exatamente a hierarquia do S3:
+     * <saidaLocal>/<idEmpresa>/relatorios/<YYYY-MM>.pdf
      */
-    public Path salvarPdfLocal(String idEmpresa, String idCanonico, String mesCodigo, byte[] pdfBytes) throws IOException {
-        Path destino = Paths.get(config.getSaidaLocal(), idEmpresa, idCanonico, "relatorios", mesCodigo + ".pdf");
+    public Path salvarPdfEmpresaLocal(String idEmpresa, String mesCodigo, byte[] pdfBytes) throws IOException {
+        Path destino = Paths.get(config.getSaidaLocal(), idEmpresa, "relatorios", mesCodigo + ".pdf");
         Files.createDirectories(destino.getParent());
         Files.write(destino, pdfBytes);
         return destino;
