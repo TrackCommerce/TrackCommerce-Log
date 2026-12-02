@@ -119,13 +119,13 @@ public class Config {
 
         String goldDir = env("GOLD_DIR_LOCAL", "/home/ubuntu/TrackCommerce-Captura/track-commerce/gold");
         String silverPadrao = Path.of(goldDir).resolveSibling("silver").toString();
-        String prefixoGold = env("GOLD_PREFIX", "track-commerce/gold");
+        String prefixoGold = env("GOLD_PREFIX", "");
 
         Config config = new Config();
         config.setDbUrl(env("DB_URL", urlPadrao));
         config.setDbUser(env("DB_USER", "root"));
         config.setDbPass(env("DB_PASS", ""));
-        config.setAwsBucket(env("AWS_BUCKET", ""));
+        config.setAwsBucket(env("AWS_BUCKET_GOLD", env("AWS_BUCKET", "")));
         config.setAwsRegion(env("AWS_REGION", "us-east-1"));
         config.setGoldPrefix(prefixoGold);
         config.setGoldDirLocal(goldDir);
