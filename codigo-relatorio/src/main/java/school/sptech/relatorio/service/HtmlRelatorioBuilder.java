@@ -2,18 +2,32 @@ package school.sptech.relatorio.service;
 
 import school.sptech.relatorio.model.ResumoRelatorio;
 
+import java.io.InputStream;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.List;
 import java.util.Locale;
 
 /**
- * Monta o documento XHTML 1.0 + CSS 2.1 limpo e corporativo para o relatório mensal
- * consolidado de todos os servidores da empresa (focado no Gestor de Infraestrutura/TI).
+ * Monta o documento XHTML 1.0 + CSS 2.1 com a identidade visual do TrackCommerce
+ * para o relatório mensal consolidado dos servidores da empresa (focado no Gestor de Infraestrutura/TI).
  */
 public class HtmlRelatorioBuilder {
 
+    private static final String LOGO_DATA_URI = carregarLogoDataUri();
+
+    private static String carregarLogoDataUri() {
+        try (InputStream is = HtmlRelatorioBuilder.class.getResourceAsStream("/logo.png")) {
+            if (is == null) return null;
+            byte[] bytes = is.readAllBytes();
+            return "data:image/png;base64," + Base64.getEncoder().encodeToString(bytes);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     public String construirXhtml(ResumoRelatorio r) {
-        StringBuilder sb = new StringBuilder(16000);
+        StringBuilder sb = new StringBuilder(18000);
         sb.append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
         sb.append("<!DOCTYPE html PUBLIC \"-//W3C//DTD XHTML 1.0 Strict//EN\" ")
           .append("\"http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd\">\n");
@@ -28,7 +42,7 @@ public class HtmlRelatorioBuilder {
         sb.append("</head>\n");
         sb.append("<body>\n");
 
-        // ==================== PÁGINA 1: VISÃO EXECUTIVA DA FROTA (GESTOR) ====================
+        // ==================== PÁGINA 1: VISÃO EXECUTIVA DOS SERVIDORES (GESTOR) ====================
         escreverCabecalho(sb, r);
         escreverSecaoFarolFrota(sb, r);
         escreverSecaoKpis(sb, r);
@@ -37,7 +51,7 @@ public class HtmlRelatorioBuilder {
 
         // ==================== PÁGINA 2: TOP 5, FINANCEIRO POR SERVIDOR E SÍNTESE ====================
         sb.append("<div class=\"quebra-pagina\">\n");
-        escreverCabecalhoSecundario(sb, r, "Análise da Frota e Impacto Financeiro", "Ranking de Servidores e Custos de Downtime");
+        escreverCabecalhoSecundario(sb, r, "Análise dos Servidores e Impacto Financeiro", "Ranking de Servidores e Custos com Quedas");
         escreverTabelaTop5(sb, r);
         escreverTabelaFinanceiroServidores(sb, r);
         escreverSecaoSintese(sb, r);
@@ -45,7 +59,7 @@ public class HtmlRelatorioBuilder {
 
         // ==================== PÁGINA 3: ANEXO OPERACIONAL ====================
         sb.append("<div class=\"quebra-pagina\">\n");
-        escreverCabecalhoSecundario(sb, r, "Anexo Operacional — Frota Completa", "Componentes e Principais Incidentes do Mês");
+        escreverCabecalhoSecundario(sb, r, "Anexo Operacional — Todos os Servidores", "Componentes e Principais Incidentes do Mês");
         escreverTabelaComponentes(sb, r);
         escreverTabelaIncidentes(sb, r);
         sb.append("</div>\n");
@@ -58,132 +72,144 @@ public class HtmlRelatorioBuilder {
         return ""
             + "@page {\n"
             + "  size: A4 portrait;\n"
-            + "  margin: 14mm 14mm 16mm 14mm;\n"
+            + "  margin: 12mm 13mm 15mm 13mm;\n"
             + "  @bottom-left {\n"
-            + "    content: \"TrackCommerce — Relatório Mensal Consolidado de Infraestrutura\";\n"
+            + "    content: \"TrackCommerce — Relatório Mensal Consolidado de Servidores\";\n"
             + "    font-family: Arial, Helvetica, sans-serif;\n"
-            + "    font-size: 8pt;\n"
-            + "    color: #6b7280;\n"
+            + "    font-size: 7.8pt;\n"
+            + "    color: #243B5A;\n"
             + "  }\n"
             + "  @bottom-right {\n"
             + "    content: \"Página \" counter(page) \" de \" counter(pages);\n"
             + "    font-family: Arial, Helvetica, sans-serif;\n"
-            + "    font-size: 8pt;\n"
-            + "    color: #6b7280;\n"
+            + "    font-size: 7.8pt;\n"
+            + "    color: #243B5A;\n"
             + "  }\n"
             + "}\n"
             + "body {\n"
             + "  font-family: Arial, Helvetica, sans-serif;\n"
-            + "  font-size: 9pt;\n"
-            + "  line-height: 1.38;\n"
-            + "  color: #1f2937;\n"
+            + "  font-size: 8.8pt;\n"
+            + "  line-height: 1.35;\n"
+            + "  color: #14213D;\n"
             + "  background-color: #ffffff;\n"
             + "  margin: 0;\n"
             + "  padding: 0;\n"
             + "}\n"
             + "table { border-collapse: collapse; }\n"
-            + "h1 { font-size: 13.5pt; font-weight: bold; margin: 0 0 2px 0; color: #111827; }\n"
+            + "h1 { font-size: 12.5pt; font-weight: bold; margin: 0 0 2px 0; color: #ffffff; }\n"
             + "h2 {\n"
-            + "  font-size: 9.2pt;\n"
+            + "  font-size: 8.8pt;\n"
             + "  font-weight: bold;\n"
             + "  text-transform: uppercase;\n"
             + "  letter-spacing: 0.4px;\n"
-            + "  color: #111827;\n"
-            + "  border-bottom: 1px solid #d1d5db;\n"
-            + "  padding-bottom: 3px;\n"
-            + "  margin: 12px 0 7px 0;\n"
+            + "  color: #14213D;\n"
+            + "  background-color: #E8EFF9;\n"
+            + "  border-left: 4px solid #14213D;\n"
+            + "  border-bottom: 1px solid #C5D3E8;\n"
+            + "  padding: 4px 8px;\n"
+            + "  margin: 10px 0 6px 0;\n"
             + "}\n"
-            + "p { margin: 0 0 5px 0; }\n"
+            + "p { margin: 0 0 4px 0; }\n"
             + ".cabecalho-doc {\n"
             + "  width: 100%;\n"
-            + "  border-bottom: 2px solid #1f2937;\n"
-            + "  padding-bottom: 7px;\n"
+            + "  background-color: #14213D;\n"
+            + "  color: #ffffff;\n"
+            + "  border-bottom: 3px solid #243B5A;\n"
             + "  margin-bottom: 8px;\n"
             + "}\n"
-            + ".cabecalho-esq { vertical-align: top; width: 64%; }\n"
-            + ".cabecalho-dir { vertical-align: top; width: 36%; text-align: right; font-size: 8.2pt; color: #4b5563; }\n"
-            + ".marca { font-size: 8pt; font-weight: bold; color: #4b5563; text-transform: uppercase; letter-spacing: 0.8px; margin-bottom: 2px; }\n"
-            + ".subtitulo { font-size: 8.4pt; color: #4b5563; margin-top: 2px; }\n"
-            + ".bloco-farol { width: 100%; border: 1px solid #d1d5db; margin-top: 4px; }\n"
-            + ".farol-geral-cel { width: 45%; padding: 9px 10px; vertical-align: top; border-right: 1px solid #d1d5db; }\n"
-            + ".farol-comp-cel { width: 55%; padding: 6px 10px; vertical-align: top; }\n"
+            + ".cabecalho-doc td { padding: 9px 11px; vertical-align: middle; }\n"
+            + ".cabecalho-logo-cel { width: 44px; padding-right: 4px; }\n"
+            + ".logo-img { width: 38px; height: 38px; border-radius: 6px; display: block; }\n"
+            + ".logo-img-sec { width: 30px; height: 30px; border-radius: 5px; display: block; }\n"
+            + ".cabecalho-esq { width: 61%; }\n"
+            + ".cabecalho-dir { width: 32%; text-align: right; font-size: 7.8pt; color: #DCE6F5; line-height: 1.42; }\n"
+            + ".marca { font-size: 7.5pt; font-weight: bold; color: #93B4E5; text-transform: uppercase; letter-spacing: 0.8px; margin-bottom: 2px; }\n"
+            + ".subtitulo { font-size: 7.9pt; color: #E2E8F0; margin-top: 2px; }\n"
+            + ".bloco-farol { width: 100%; border: 1px solid #B8C7E0; background-color: #F4F7FC; margin-top: 4px; }\n"
+            + ".farol-geral-cel { width: 45%; padding: 8px 10px; vertical-align: top; border-right: 1px solid #C5D3E8; }\n"
+            + ".farol-comp-cel { width: 55%; padding: 6px 10px; vertical-align: top; background-color: #FAFBFD; }\n"
             + ".semaforo-tabela { margin-bottom: 5px; }\n"
             + ".semaforo-tabela td { padding-right: 5px; vertical-align: middle; }\n"
-            + ".luz { width: 12px; height: 12px; border-radius: 6px; border: 1px solid #9ca3af; background-color: #e5e7eb; font-size: 1px; line-height: 1px; }\n"
+            + ".luz { width: 12px; height: 12px; border-radius: 6px; border: 1px solid #94A3B8; background-color: #E2E8F0; font-size: 1px; line-height: 1px; }\n"
             + ".luz-verde { background-color: #15803d; border-color: #15803d; }\n"
             + ".luz-amarelo { background-color: #b45309; border-color: #b45309; }\n"
             + ".luz-vermelho { background-color: #b91c1c; border-color: #b91c1c; }\n"
-            + ".status-principal { font-size: 11.5pt; font-weight: bold; color: #111827; padding-left: 4px; }\n"
-            + ".texto-resumo { font-size: 8.2pt; color: #374151; }\n"
-            + ".frota-resumo-linha { font-size: 8pt; color: #4b5563; margin-top: 7px; padding-top: 6px; border-top: 1px solid #e5e7eb; }\n"
+            + ".status-principal { font-size: 11pt; font-weight: bold; color: #14213D; padding-left: 4px; }\n"
+            + ".texto-resumo { font-size: 8pt; color: #243B5A; }\n"
+            + ".frota-resumo-linha { font-size: 7.9pt; color: #243B5A; margin-top: 6px; padding-top: 5px; border-top: 1px solid #C5D3E8; }\n"
             + ".tab-mini-farois { width: 100%; }\n"
-            + ".tab-mini-farois td { padding: 3px 4px; font-size: 8.1pt; border-bottom: 1px solid #f3f4f6; }\n"
+            + ".tab-mini-farois td { padding: 3px 4px; font-size: 8pt; border-bottom: 1px solid #E2E8F0; color: #14213D; }\n"
             + ".tab-mini-farois tr.ultima td { border-bottom: none; }\n"
             + ".ponto { width: 9px; height: 9px; border-radius: 5px; font-size: 1px; line-height: 1px; }\n"
             + ".st-verde { color: #15803d; font-weight: bold; }\n"
             + ".st-amarelo { color: #b45309; font-weight: bold; }\n"
             + ".st-vermelho { color: #b91c1c; font-weight: bold; }\n"
             + ".st-roxo { color: #6b21a8; font-weight: bold; }\n"
-            + ".tab-kpis { width: 100%; border: 1px solid #d1d5db; }\n"
-            + ".tab-kpis td { width: 25%; padding: 7px 8px; border-right: 1px solid #d1d5db; vertical-align: top; }\n"
+            + ".tab-kpis { width: 100%; border: 1px solid #B8C7E0; border-top: 3px solid #14213D; background-color: #F4F7FC; }\n"
+            + ".tab-kpis td { width: 25%; padding: 7px 8px; border-right: 1px solid #C5D3E8; vertical-align: top; }\n"
             + ".tab-kpis td.ultima { border-right: none; }\n"
-            + ".kpi-label { font-size: 7.3pt; color: #6b7280; text-transform: uppercase; }\n"
-            + ".kpi-valor { font-size: 12pt; font-weight: bold; color: #111827; margin: 2px 0; }\n"
-            + ".kpi-sub { font-size: 7.4pt; color: #4b5563; }\n"
+            + ".kpi-label { font-size: 7.1pt; font-weight: bold; color: #243B5A; text-transform: uppercase; }\n"
+            + ".kpi-valor { font-size: 11.5pt; font-weight: bold; color: #14213D; margin: 2px 0; }\n"
+            + ".kpi-sub { font-size: 7.2pt; color: #334E73; line-height: 1.3; }\n"
             + ".tab-waffles { width: 100%; margin-top: 2px; }\n"
-            + ".tab-waffles td.col-waffle { width: 49%; vertical-align: top; border: 1px solid #d1d5db; padding: 8px 9px; }\n"
+            + ".tab-waffles td.col-waffle { width: 49%; vertical-align: top; border: 1px solid #B8C7E0; background-color: #F8FAFD; padding: 7px 8px; }\n"
             + ".tab-waffles td.col-espaco { width: 2%; }\n"
-            + ".waffle-titulo { font-size: 8.4pt; font-weight: bold; color: #111827; margin-bottom: 2px; }\n"
-            + ".waffle-sub { font-size: 7.4pt; color: #6b7280; margin-bottom: 6px; }\n"
+            + ".waffle-titulo { font-size: 8.3pt; font-weight: bold; color: #14213D; margin-bottom: 2px; }\n"
+            + ".waffle-sub { font-size: 7.3pt; color: #334E73; margin-bottom: 5px; }\n"
             + ".waffle-layout { width: 100%; }\n"
-            + ".waffle-grade-cel { width: 124px; vertical-align: top; }\n"
+            + ".waffle-grade-cel { width: 122px; vertical-align: top; }\n"
             + ".waffle-legenda-cel { vertical-align: top; padding-left: 8px; }\n"
             + ".waffle-grid { border-collapse: collapse; }\n"
-            + ".waffle-grid td { width: 10px; height: 10px; border: 1.5px solid #ffffff; font-size: 1px; line-height: 1px; padding: 0; }\n"
+            + ".waffle-grid td { width: 10px; height: 10px; border: 1.5px solid #F8FAFD; font-size: 1px; line-height: 1px; padding: 0; }\n"
             + ".legenda-tab { width: 100%; }\n"
-            + ".legenda-tab td { padding: 2px 2px; font-size: 7.6pt; vertical-align: middle; }\n"
+            + ".legenda-tab td { padding: 2px 2px; font-size: 7.5pt; vertical-align: middle; color: #14213D; }\n"
             + ".legenda-cor { width: 9px; height: 9px; font-size: 1px; line-height: 1px; }\n"
-            + ".legenda-pct { text-align: right; font-weight: bold; color: #111827; white-space: nowrap; }\n"
-            + ".tab-sintese { width: 100%; }\n"
-            + ".tab-sintese td { width: 50%; vertical-align: top; padding-right: 10px; }\n"
-            + ".tab-sintese td.dir { padding-right: 0; padding-left: 10px; border-left: 1px solid #e5e7eb; }\n"
+            + ".legenda-pct { text-align: right; font-weight: bold; color: #14213D; white-space: nowrap; }\n"
+            + ".tab-sintese { width: 100%; border: 1px solid #B8C7E0; background-color: #F4F7FC; }\n"
+            + ".tab-sintese td { width: 50%; vertical-align: top; padding: 8px 10px; }\n"
+            + ".tab-sintese td.dir { border-left: 1px solid #C5D3E8; background-color: #FAFBFD; }\n"
+            + ".sintese-titulo { color: #14213D; font-size: 8.4pt; font-weight: bold; margin-bottom: 4px; border-bottom: 1px solid #C5D3E8; padding-bottom: 3px; }\n"
             + ".lista-simples { margin: 3px 0 0 0; padding-left: 14px; }\n"
-            + ".lista-simples li { margin-bottom: 4px; font-size: 8.2pt; color: #374151; }\n"
+            + ".lista-simples li { margin-bottom: 4px; font-size: 8pt; color: #1E293B; }\n"
             + ".quebra-pagina { page-break-before: always; }\n"
-            + ".tab-dados { width: 100%; border: 1px solid #d1d5db; margin-top: 4px; }\n"
+            + ".tab-dados { width: 100%; border: 1px solid #B8C7E0; margin-top: 4px; }\n"
             + ".tab-dados th {\n"
-            + "  background-color: #f3f4f6;\n"
-            + "  color: #111827;\n"
-            + "  font-size: 7.5pt;\n"
+            + "  background-color: #14213D;\n"
+            + "  color: #ffffff;\n"
+            + "  font-size: 7.3pt;\n"
             + "  font-weight: bold;\n"
             + "  text-align: left;\n"
             + "  padding: 5px 5px;\n"
-            + "  border-bottom: 1px solid #9ca3af;\n"
-            + "  border-right: 1px solid #e5e7eb;\n"
+            + "  border-bottom: 2px solid #0B1426;\n"
+            + "  border-right: 1px solid #243B5A;\n"
             + "}\n"
             + ".tab-dados td {\n"
-            + "  font-size: 7.6pt;\n"
-            + "  color: #374151;\n"
+            + "  font-size: 7.5pt;\n"
+            + "  color: #1E293B;\n"
             + "  padding: 4px 5px;\n"
-            + "  border-bottom: 1px solid #e5e7eb;\n"
-            + "  border-right: 1px solid #f3f4f6;\n"
+            + "  border-bottom: 1px solid #D9E2F0;\n"
+            + "  border-right: 1px solid #EEF3FA;\n"
             + "  vertical-align: top;\n"
             + "}\n"
             + ".tab-dados tr.linha-total td {\n"
-            + "  background-color: #f9fafb;\n"
+            + "  background-color: #E8EFF9;\n"
             + "  font-weight: bold;\n"
-            + "  color: #111827;\n"
-            + "  border-top: 1px solid #9ca3af;\n"
+            + "  color: #14213D;\n"
+            + "  border-top: 1.5px solid #243B5A;\n"
             + "}\n"
             + ".num { text-align: right; white-space: nowrap; }\n"
             + ".centro { text-align: center; }\n"
-            + ".nota-rodape { font-size: 7.4pt; color: #6b7280; margin-top: 5px; }\n";
+            + ".nota-rodape { font-size: 7.2pt; color: #334E73; background-color: #F4F7FC; border-left: 3px solid #243B5A; padding: 4px 7px; margin-top: 4px; }\n";
     }
 
     private void escreverCabecalho(StringBuilder sb, ResumoRelatorio r) {
         sb.append("<table class=\"cabecalho-doc\"><tr>\n");
+        if (LOGO_DATA_URI != null) {
+            sb.append("<td class=\"cabecalho-logo-cel\"><img src=\"").append(LOGO_DATA_URI)
+              .append("\" alt=\"TrackCommerce\" class=\"logo-img\" /></td>\n");
+        }
         sb.append("<td class=\"cabecalho-esq\">\n");
-        sb.append("<div class=\"marca\">TrackCommerce — Visão Executiva da Frota</div>\n");
+        sb.append("<div class=\"marca\">TrackCommerce — Visão Executiva de Infraestrutura</div>\n");
         sb.append("<h1>Relatório Mensal Consolidado de Servidores</h1>\n");
         sb.append("<div class=\"subtitulo\"><strong>Empresa:</strong> ").append(esc(r.empresa))
           .append(" | <strong>Servidores Monitorados:</strong> ").append(r.totalServidores).append(" ativo(s)</div>\n");
@@ -198,11 +224,15 @@ public class HtmlRelatorioBuilder {
 
     private void escreverCabecalhoSecundario(StringBuilder sb, ResumoRelatorio r, String marca, String titulo) {
         sb.append("<table class=\"cabecalho-doc\"><tr>\n");
+        if (LOGO_DATA_URI != null) {
+            sb.append("<td class=\"cabecalho-logo-cel\"><img src=\"").append(LOGO_DATA_URI)
+              .append("\" alt=\"TrackCommerce\" class=\"logo-img-sec\" /></td>\n");
+        }
         sb.append("<td class=\"cabecalho-esq\">\n");
         sb.append("<div class=\"marca\">").append(esc(marca)).append("</div>\n");
         sb.append("<h1>").append(esc(titulo)).append("</h1>\n");
         sb.append("<div class=\"subtitulo\"><strong>Empresa:</strong> ").append(esc(r.empresa))
-          .append(" | <strong>Frota:</strong> ").append(r.totalServidores).append(" servidor(es)</div>\n");
+          .append(" | <strong>Ambiente:</strong> ").append(r.totalServidores).append(" servidor(es)</div>\n");
         sb.append("</td>\n");
         sb.append("<td class=\"cabecalho-dir\">\n");
         sb.append("<div><strong>Competência:</strong> ").append(esc(r.mesRotulo)).append("</div>\n");
@@ -212,7 +242,7 @@ public class HtmlRelatorioBuilder {
     }
 
     private void escreverSecaoFarolFrota(StringBuilder sb, ResumoRelatorio r) {
-        sb.append("<h2>1. Situação Geral da Frota (Farol de Saúde)</h2>\n");
+        sb.append("<h2>1. Situação Geral dos Servidores (Farol de Saúde)</h2>\n");
         sb.append("<table class=\"bloco-farol\"><tr>\n");
 
         sb.append("<td class=\"farol-geral-cel\">\n");
@@ -224,7 +254,7 @@ public class HtmlRelatorioBuilder {
           .append(esc(r.farolStatus.toUpperCase(Locale.ROOT))).append("</td>\n");
         sb.append("</tr></table>\n");
         sb.append("<p class=\"texto-resumo\">").append(esc(r.farolResumo)).append("</p>\n");
-        sb.append("<div class=\"frota-resumo-linha\"><strong>Distribuição dos Servidores:</strong> ")
+        sb.append("<div class=\"frota-resumo-linha\"><strong>Resumo dos Servidores:</strong> ")
           .append("<span class=\"st-verde\">").append(r.servidoresEstaveis).append(" Estável(is)</span> | ")
           .append("<span class=\"st-amarelo\">").append(r.servidoresAtencao).append(" em Atenção</span> | ")
           .append("<span class=\"st-vermelho\">").append(r.servidoresCriticos).append(" Crítico(s)</span></div>\n");
@@ -241,7 +271,7 @@ public class HtmlRelatorioBuilder {
             sb.append("<td><strong>").append(esc(cs.nome)).append("</strong></td>\n");
             sb.append("<td class=\"st-").append(esc(cs.farolCor)).append("\" style=\"width: 58px;\">")
               .append(esc(cs.farolStatus)).append("</td>\n");
-            sb.append("<td class=\"num\" style=\"width: 78px; color: #4b5563;\">")
+            sb.append("<td class=\"num\" style=\"width: 78px; color: #334E73;\">")
               .append(cs.total).append(" ocorrência(s)</td>\n");
             sb.append("</tr>\n");
         }
@@ -257,11 +287,11 @@ public class HtmlRelatorioBuilder {
         sb.append("<td>\n");
         sb.append("<div class=\"kpi-label\">Disponibilidade Média</div>\n");
         sb.append("<div class=\"kpi-valor\">").append(fmt1(r.disponibilidadeMediaPct)).append("%</div>\n");
-        sb.append("<div class=\"kpi-sub\">Média da frota no mês</div>\n");
+        sb.append("<div class=\"kpi-sub\">Percentual do mês em que os servidores ficaram no ar</div>\n");
         sb.append("</td>\n");
 
         sb.append("<td>\n");
-        sb.append("<div class=\"kpi-label\">Downtime Acumulado</div>\n");
+        sb.append("<div class=\"kpi-label\">Tempo Fora do Ar</div>\n");
         sb.append("<div class=\"kpi-valor\">").append(esc(r.downtimeTotalTexto)).append("</div>\n");
         sb.append("<div class=\"kpi-sub\">").append(r.totalQuedasDowntime).append(" queda(s) em ")
           .append(r.servidoresComDowntime).append(" servidor(es)</div>\n");
@@ -274,52 +304,60 @@ public class HtmlRelatorioBuilder {
         sb.append("</td>\n");
 
         sb.append("<td class=\"ultima\">\n");
-        sb.append("<div class=\"kpi-label\">Normalização / Tendência</div>\n");
+        sb.append("<div class=\"kpi-label\">Resolução e Tendência</div>\n");
         sb.append("<div class=\"kpi-valor\">").append(esc(r.tempoMedioNormalizacaoTexto)).append("</div>\n");
-        sb.append("<div class=\"kpi-sub\">Resolução: ").append(fmt1(r.taxaResolucaoPct)).append("% | ")
+        sb.append("<div class=\"kpi-sub\">Tempo médio até normalizar | ")
+          .append(fmt1(r.taxaResolucaoPct)).append("% resolvidos | Tendência: ")
           .append(esc(r.tendenciaTitulo)).append("</div>\n");
         sb.append("</td>\n");
 
         sb.append("</tr></table>\n");
+        sb.append("<div class=\"nota-rodape\"><strong>Como ler:</strong>&#160;")
+          .append("<strong>Resolução e Tendência:</strong>&#160;mostra quanto tempo, em média, os alertas encerrados levaram para voltar ao normal, ")
+          .append("o percentual de ocorrências já fechadas e a variação de alertas entre a 1ª e a 2ª metade do mês (")
+          .append(esc(r.tendenciaTexto)).append(").</div>\n");
     }
 
     private void escreverSecaoFinanceira(StringBuilder sb, ResumoRelatorio r) {
         ResumoRelatorio.FinanceiroEmpresa fin = r.financeiro;
-        sb.append("<h2>3. Impacto Financeiro e Perdas por Downtime (US$ — Base pricing.py)</h2>\n");
+        sb.append("<h2>3. Impacto Financeiro e Perdas por Indisponibilidade (US$)</h2>\n");
         sb.append("<table class=\"tab-kpis\"><tr>\n");
 
         sb.append("<td>\n");
-        sb.append("<div class=\"kpi-label\">Custo Mensal da Frota</div>\n");
+        sb.append("<div class=\"kpi-label\">Custo Mensal dos Servidores</div>\n");
         sb.append("<div class=\"kpi-valor\">US$ ").append(fmt2(fin.custoMensalFrotaUsd)).append("</div>\n");
-        sb.append("<div class=\"kpi-sub\">Infraestrutura EC2 estimada (").append(fin.instanciasApuradas).append(" srv)</div>\n");
+        sb.append("<div class=\"kpi-sub\">Valor mensal estimado em nuvem (").append(fin.instanciasApuradas).append(" servidor(es))</div>\n");
         sb.append("</td>\n");
 
         sb.append("<td>\n");
         sb.append("<div class=\"kpi-label\">Perda Estimada de Receita</div>\n");
-        sb.append("<div class=\"kpi-valor\" style=\"color: ").append(fin.prejuizoDowntimeUsd > 0 ? "#b91c1c" : "#111827")
+        sb.append("<div class=\"kpi-valor\" style=\"color: ").append(fin.prejuizoDowntimeUsd > 0 ? "#b91c1c" : "#14213D")
           .append(";\">US$ ").append(fmt2(fin.prejuizoDowntimeUsd)).append("</div>\n");
-        sb.append("<div class=\"kpi-sub\">Downtime x conexões x valor/req</div>\n");
+        sb.append("<div class=\"kpi-sub\">Tempo fora do ar × conexões ativas × valor por conexão</div>\n");
         sb.append("</td>\n");
 
         sb.append("<td>\n");
-        sb.append("<div class=\"kpi-label\">Infra Ociosa no Downtime</div>\n");
+        sb.append("<div class=\"kpi-label\">Custo Pago Fora do Ar</div>\n");
         sb.append("<div class=\"kpi-valor\">US$ ").append(fmt2(fin.custoInfraDowntimeUsd)).append("</div>\n");
-        sb.append("<div class=\"kpi-sub\">Custo EC2 pago fora do ar</div>\n");
+        sb.append("<div class=\"kpi-sub\">Parcela da mensalidade paga enquanto o servidor ficou parado</div>\n");
         sb.append("</td>\n");
 
         sb.append("<td class=\"ultima\">\n");
         sb.append("<div class=\"kpi-label\">Impacto Financeiro Total</div>\n");
         sb.append("<div class=\"kpi-valor\" style=\"color: ").append(fin.impactoTotalUsd > 0 ? "#b91c1c" : "#15803d")
           .append(";\">US$ ").append(fmt2(fin.impactoTotalUsd)).append("</div>\n");
-        sb.append("<div class=\"kpi-sub\">").append(fmt1(fin.pctImpactoSobreCustoMensal)).append("% do custo mensal da frota</div>\n");
+        sb.append("<div class=\"kpi-sub\">Equivalente a ").append(fmt1(fin.pctImpactoSobreCustoMensal)).append("% do custo mensal dos servidores</div>\n");
         sb.append("</td>\n");
 
         sb.append("</tr></table>\n");
-        sb.append("<div class=\"nota-rodape\">").append(esc(fin.baseCalculoTexto)).append("</div>\n");
+        sb.append("<div class=\"nota-rodape\"><strong>Detalhamento financeiro:</strong>&#160;")
+          .append("<strong>Custo Pago Fora do Ar:</strong>&#160;parcela da assinatura do servidor cobrada durante as quedas sem operação. ")
+          .append("<strong>Perda Estimada de Receita:</strong>&#160;faturamento estimado deixado de gerar no período. ")
+          .append(esc(fin.baseCalculoTexto)).append("</div>\n");
     }
 
     private void escreverSecaoWaffles(StringBuilder sb, ResumoRelatorio r) {
-        sb.append("<h2>4. Proporção Visual da Frota (Grade de 100 Quadrados — Cada Quadrado = 1%)</h2>\n");
+        sb.append("<h2>4. Proporção Visual dos Servidores (Grade de 100 Quadrados — Cada Quadrado = 1%)</h2>\n");
         sb.append("<table class=\"tab-waffles\"><tr>\n");
 
         sb.append("<td class=\"col-waffle\">\n");
@@ -335,8 +373,8 @@ public class HtmlRelatorioBuilder {
         sb.append("<td class=\"col-espaco\">&#160;</td>\n");
 
         sb.append("<td class=\"col-waffle\">\n");
-        sb.append("<div class=\"waffle-titulo\">Saúde do Tempo Agregado da Frota</div>\n");
-        sb.append("<div class=\"waffle-sub\">Proporção das horas totais dos servidores no mês.</div>\n");
+        sb.append("<div class=\"waffle-titulo\">Saúde do Tempo Total dos Servidores</div>\n");
+        sb.append("<div class=\"waffle-sub\">Proporção das horas totais monitoradas no mês.</div>\n");
         escreverGradeWaffle(sb, r.waffleTempo, false);
         sb.append("</td>\n");
 
@@ -385,9 +423,9 @@ public class HtmlRelatorioBuilder {
     }
 
     private void escreverTabelaTop5(StringBuilder sb, ResumoRelatorio r) {
-        sb.append("<h2>5. Top 5 Instâncias com Mais Alertas Totalizados</h2>\n");
+        sb.append("<h2>5. Top 5 Servidores com Mais Alertas no Mês</h2>\n");
         if (r.top5Servidores == null || r.top5Servidores.isEmpty()) {
-            sb.append("<p>Nenhuma instância encontrada para o ranking.</p>\n");
+            sb.append("<p>Nenhum servidor encontrado para o ranking.</p>\n");
             return;
         }
 
@@ -400,14 +438,14 @@ public class HtmlRelatorioBuilder {
         sb.append("<th class=\"num\" style=\"width: 9%;\">Críticos</th>\n");
         sb.append("<th class=\"num\" style=\"width: 8%;\">Avisos</th>\n");
         sb.append("<th class=\"num\" style=\"width: 9%;\">Quedas</th>\n");
-        sb.append("<th class=\"num\" style=\"width: 11%;\">Downtime</th>\n");
+        sb.append("<th class=\"num\" style=\"width: 11%;\">Tempo Fora</th>\n");
         sb.append("<th class=\"num\" style=\"width: 14%;\">Impacto (US$)</th>\n");
         sb.append("</tr></thead>\n<tbody>\n");
 
         for (ResumoRelatorio.ServidorResumo srv : r.top5Servidores) {
             sb.append("<tr>\n");
             sb.append("<td class=\"centro\"><strong>").append(srv.posicaoRanking).append("º</strong></td>\n");
-            sb.append("<td><strong>").append(esc(srv.nome)).append("</strong><br /><span style=\"color:#6b7280;font-size:7pt;\">")
+            sb.append("<td><strong>").append(esc(srv.nome)).append("</strong><br /><span style=\"color:#475569;font-size:6.9pt;\">")
               .append(esc(srv.identificador)).append("</span></td>\n");
             sb.append("<td class=\"centro st-").append(esc(srv.farolCor)).append("\">").append(esc(srv.farolStatus)).append("</td>\n");
             sb.append("<td class=\"num\"><strong>").append(srv.totalAlertas).append("</strong></td>\n");
@@ -420,24 +458,24 @@ public class HtmlRelatorioBuilder {
         }
         sb.append("</tbody></table>\n");
         if (r.totalAlertas > 0) {
-            sb.append("<div class=\"nota-rodape\">As ").append(r.top5Servidores.size())
-              .append(" instâncias acima concentraram <strong>").append(fmt1(r.concentracaoTop5Pct))
+            sb.append("<div class=\"nota-rodape\">Os ").append(r.top5Servidores.size())
+              .append(" servidores acima concentraram <strong>").append(fmt1(r.concentracaoTop5Pct))
               .append("%</strong> de todos os alertas registrados na empresa no mês.</div>\n");
         }
     }
 
     private void escreverTabelaFinanceiroServidores(StringBuilder sb, ResumoRelatorio r) {
-        sb.append("<h2>6. Relação de Downtime e Impacto Financeiro por Servidor (US$)</h2>\n");
+        sb.append("<h2>6. Relação de Indisponibilidade e Impacto Financeiro por Servidor (US$)</h2>\n");
         sb.append("<table class=\"tab-dados\">\n");
         sb.append("<thead><tr>\n");
-        sb.append("<th style=\"width: 24%;\">Servidor</th>\n");
-        sb.append("<th class=\"num\" style=\"width: 12%;\">Custo Mês</th>\n");
-        sb.append("<th class=\"num\" style=\"width: 11%;\">Downtime</th>\n");
-        sb.append("<th class=\"num\" style=\"width: 11%;\">Disp. (%)</th>\n");
-        sb.append("<th class=\"num\" style=\"width: 10%;\">Conex. Méd.</th>\n");
-        sb.append("<th class=\"num\" style=\"width: 11%;\">Perda Rec.</th>\n");
-        sb.append("<th class=\"num\" style=\"width: 10%;\">Infra Ociosa</th>\n");
-        sb.append("<th class=\"num\" style=\"width: 11%;\">Impacto Total</th>\n");
+        sb.append("<th style=\"width: 23%;\">Servidor</th>\n");
+        sb.append("<th class=\"num\" style=\"width: 11%;\">Custo Mês</th>\n");
+        sb.append("<th class=\"num\" style=\"width: 11%;\">Tempo Fora</th>\n");
+        sb.append("<th class=\"num\" style=\"width: 10%;\">Disp. (%)</th>\n");
+        sb.append("<th class=\"num\" style=\"width: 11%;\">Conexões Méd.</th>\n");
+        sb.append("<th class=\"num\" style=\"width: 11%;\">Perda Receita</th>\n");
+        sb.append("<th class=\"num\" style=\"width: 11%;\">Pago Fora Ar</th>\n");
+        sb.append("<th class=\"num\" style=\"width: 12%;\">Impacto Total</th>\n");
         sb.append("</tr></thead>\n<tbody>\n");
 
         int limite = Math.min(12, r.servidoresFinanceiro.size());
@@ -446,7 +484,7 @@ public class HtmlRelatorioBuilder {
             sb.append("<tr>\n");
             sb.append("<td><strong>").append(esc(s.nome)).append("</strong>");
             if (!"-".equals(s.specsResumo)) {
-                sb.append("<br /><span style=\"color:#6b7280;font-size:6.9pt;\">").append(esc(s.specsResumo)).append("</span>");
+                sb.append("<br /><span style=\"color:#475569;font-size:6.8pt;\">").append(esc(s.specsResumo)).append("</span>");
             }
             sb.append("</td>\n");
             sb.append("<td class=\"num\">US$ ").append(fmt2(s.custoMensalUsd)).append("</td>\n");
@@ -460,7 +498,7 @@ public class HtmlRelatorioBuilder {
         }
 
         sb.append("<tr class=\"linha-total\">\n");
-        sb.append("<td>TOTAL CONSOLIDADO DA FROTA (").append(r.totalServidores).append(" servidores)</td>\n");
+        sb.append("<td>TOTAL CONSOLIDADO DOS SERVIDORES (").append(r.totalServidores).append(")</td>\n");
         sb.append("<td class=\"num\">US$ ").append(fmt2(r.financeiro.custoMensalFrotaUsd)).append("</td>\n");
         sb.append("<td class=\"num\">").append(esc(r.downtimeTotalTexto)).append("</td>\n");
         sb.append("<td class=\"num\">").append(fmt1(r.disponibilidadeMediaPct)).append("%</td>\n");
@@ -470,11 +508,14 @@ public class HtmlRelatorioBuilder {
         sb.append("<td class=\"num\">US$ ").append(fmt2(r.financeiro.impactoTotalUsd)).append("</td>\n");
         sb.append("</tr>\n");
         sb.append("</tbody></table>\n");
+        sb.append("<div class=\"nota-rodape\"><strong>Legenda:</strong>&#160;<strong>Conexões Méd.:</strong>&#160;média de conexões ativas simultâneas atendidas pelo servidor. ")
+          .append("<strong>Pago Fora Ar:</strong>&#160;parcela do custo mensal do servidor paga durante os minutos em que esteve indisponível.");
         if (r.servidoresFinanceiro.size() > limite) {
-            sb.append("<div class=\"nota-rodape\">Exibindo os ").append(limite)
+            sb.append(" Exibindo os ").append(limite)
               .append(" servidores de maior impacto/custo; o total consolidado considera todos os ")
-              .append(r.totalServidores).append(" servidores da empresa.</div>\n");
+              .append(r.totalServidores).append(" servidores da empresa.");
         }
+        sb.append("</div>\n");
     }
 
     private void escreverSecaoSintese(StringBuilder sb, ResumoRelatorio r) {
@@ -482,14 +523,14 @@ public class HtmlRelatorioBuilder {
         sb.append("<table class=\"tab-sintese\"><tr>\n");
 
         sb.append("<td>\n");
-        sb.append("<p><strong>Principais Destaques do Mês</strong></p>\n");
+        sb.append("<div class=\"sintese-titulo\">Principais Destaques do Mês</div>\n");
         sb.append("<ul class=\"lista-simples\">\n");
         for (String d : r.destaques) sb.append("<li>").append(esc(d)).append("</li>\n");
         sb.append("</ul>\n");
         sb.append("</td>\n");
 
         sb.append("<td class=\"dir\">\n");
-        sb.append("<p><strong>Ações Recomendadas para Gestão</strong></p>\n");
+        sb.append("<div class=\"sintese-titulo\">Ações Recomendadas para o Gestor</div>\n");
         sb.append("<ul class=\"lista-simples\">\n");
         for (String rec : r.recomendacoes) sb.append("<li>").append(esc(rec)).append("</li>\n");
         sb.append("</ul>\n");
@@ -499,7 +540,7 @@ public class HtmlRelatorioBuilder {
     }
 
     private void escreverTabelaComponentes(StringBuilder sb, ResumoRelatorio r) {
-        sb.append("<h2>8. Resumo Consolidado por Componente (Frota Completa)</h2>\n");
+        sb.append("<h2>8. Resumo Consolidado por Componente (Todos os Servidores)</h2>\n");
         sb.append("<table class=\"tab-dados\">\n");
         sb.append("<thead><tr>\n");
         sb.append("<th>Categoria</th>\n");
@@ -507,8 +548,8 @@ public class HtmlRelatorioBuilder {
         sb.append("<th class=\"num\">Total</th>\n");
         sb.append("<th class=\"num\">Críticos</th>\n");
         sb.append("<th class=\"num\">Avisos</th>\n");
-        sb.append("<th class=\"num\">Pendentes</th>\n");
-        sb.append("<th class=\"num\">Reincidentes</th>\n");
+        sb.append("<th class=\"num\">Em Aberto</th>\n");
+        sb.append("<th class=\"num\">Repetidos</th>\n");
         sb.append("<th class=\"num\">Maior Duração</th>\n");
         sb.append("</tr></thead>\n<tbody>\n");
 
@@ -528,9 +569,9 @@ public class HtmlRelatorioBuilder {
     }
 
     private void escreverTabelaIncidentes(StringBuilder sb, ResumoRelatorio r) {
-        sb.append("<h2>9. Principais Incidentes de Downtime e Críticos no Mês</h2>\n");
+        sb.append("<h2>9. Principais Quedas e Alertas Críticos do Mês</h2>\n");
         if (r.incidentes.isEmpty()) {
-            sb.append("<p style=\"color: #4b5563; margin-top: 6px;\">Nenhum incidente registrado na frota durante o mês.</p>\n");
+            sb.append("<p style=\"color: #334E73; margin-top: 6px;\">Nenhum incidente registrado nos servidores durante o mês.</p>\n");
             return;
         }
 
@@ -562,7 +603,7 @@ public class HtmlRelatorioBuilder {
 
         if (r.totalAlertas > r.incidentes.size()) {
             sb.append("<div class=\"nota-rodape\">Exibindo os ").append(r.incidentes.size())
-              .append(" principais incidentes (priorizando downtime e críticos) de um total de ")
+              .append(" principais incidentes (priorizando quedas e alertas críticos) de um total de ")
               .append(r.totalAlertas).append(" registros no mês.</div>\n");
         }
     }

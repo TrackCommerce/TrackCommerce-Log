@@ -57,8 +57,8 @@ public class CalculadoraMetricasService {
             {"cpu", "Processamento (CPU)", "#b91c1c"},
             {"ram", "Memória RAM", "#b45309"},
             {"disco", "Armazenamento (Disco)", "#1d4ed8"},
-            {"rede", "Rede / Latência", "#15803d"},
-            {"downtime", "Indisponibilidade (Downtime)", "#6b21a8"}
+            {"rede", "Rede / Conexões", "#15803d"},
+            {"downtime", "Quedas / Indisponibilidade", "#6b21a8"}
     };
 
     private static class StatsInterno {
@@ -267,7 +267,7 @@ public class CalculadoraMetricasService {
                     inc.duracaoTexto = emAberto
                             ? formatarDuracao(duracaoRealMin) + " (aberto)"
                             : formatarDuracao(duracaoRealMin);
-                    inc.componente = ehDowntime ? "Instância (Downtime)" : (compRaw.isEmpty() ? st.nome : compRaw);
+                    inc.componente = ehDowntime ? "Servidor (Queda)" : (compRaw.isEmpty() ? st.nome : compRaw);
                     inc.tipo = derivarTipoAlerta(compRaw, tipoRaw);
                     inc.severidade = ehDowntime ? "Downtime" : (ehCritico ? "Crítico" : "Aviso");
                     inc.status = emAberto ? "Pendente" : "Resolvido";
@@ -424,24 +424,24 @@ public class CalculadoraMetricasService {
         // Tendência no mês (2ª quinzena vs 1ª quinzena)
         String tendenciaDirecao = "estavel";
         String tendenciaTitulo = "Estável";
-        String tendenciaTexto = "Ritmo semelhante nas duas quinzenas";
+        String tendenciaTexto = "ritmo semelhante entre a 1ª e a 2ª metade do mês";
         if (alertasPrimeiraQuinzena == 0 && alertasSegundaQuinzena == 0) {
             tendenciaTitulo = "Sem alertas";
-            tendenciaTexto = "Sem ocorrências nas duas quinzenas";
+            tendenciaTexto = "sem ocorrências na 1ª e na 2ª metade do mês";
         } else if (alertasPrimeiraQuinzena == 0) {
             tendenciaDirecao = "piora";
             tendenciaTitulo = "Aumento";
-            tendenciaTexto = alertasSegundaQuinzena + " alerta(s) na 2ª metade do mês";
+            tendenciaTexto = alertasSegundaQuinzena + " alerta(s) concentrado(s) na 2ª metade do mês";
         } else {
             int varPct = (int) Math.round(((alertasSegundaQuinzena - alertasPrimeiraQuinzena) * 100.0) / alertasPrimeiraQuinzena);
             if (varPct <= -10) {
                 tendenciaDirecao = "melhora";
                 tendenciaTitulo = "Melhora (" + varPct + "%)";
-                tendenciaTexto = "Queda na 2ª metade vs. 1ª metade";
+                tendenciaTexto = "queda de alertas na 2ª metade vs. 1ª metade do mês";
             } else if (varPct >= 10) {
                 tendenciaDirecao = "piora";
                 tendenciaTitulo = "Aumento (+" + varPct + "%)";
-                tendenciaTexto = "Alta na 2ª metade vs. 1ª metade";
+                tendenciaTexto = "alta de alertas na 2ª metade vs. 1ª metade do mês";
             }
         }
 
@@ -490,11 +490,11 @@ public class CalculadoraMetricasService {
                 : 0.0;
         fin.avgEstablishedFrota = qtdComEstablished > 0 ? arredondar1(somaAvgEstFrota / qtdComEstablished) : 0.0;
         if (instanciasComPricing > 0 && usouFallbackFormula) {
-            fin.baseCalculoTexto = "Base mista: pricing_history.json (S3 Gold) + fórmula pricing.py sobre POSSIVEL_DOWNTIME e valor_por_established (MySQL).";
+            fin.baseCalculoTexto = "Base híbrida: utiliza o histórico diário de custos e quedas de cada servidor, complementado pela estimativa de capacidade (vCPU, RAM e disco) onde não houve registro diário.";
         } else if (instanciasComPricing > 0) {
-            fin.baseCalculoTexto = "Base: pricing_history.json (pricing.py / AWS Price List + valor_por_established) cruzado com alertas.json.";
+            fin.baseCalculoTexto = "Base: histórico diário de custos dos servidores em nuvem, tempo indisponível, média de conexões ativas e valor configurado por conexão.";
         } else {
-            fin.baseCalculoTexto = "Base estimada pela fórmula do pricing.py (downtime de alertas.json x valor_por_established + estimativa paramétrica EC2).";
+            fin.baseCalculoTexto = "Base estimada a partir das especificações dos servidores (vCPU, RAM e disco), tempo indisponível registrado, conexões ativas e valor configurado por conexão.";
         }
 
         // Síntese executiva focada no Gestor (Geraldo)
@@ -749,54 +749,54 @@ public class CalculadoraMetricasService {
                                         String tendenciaDirecao,
                                         List<ResumoRelatorio.ComponenteStats> componentes) {
         if (totalAlertas == 0 && downtimeTotalMin == 0) {
-            destaques.add("Todos os " + totalServidores + " servidor(es) monitorados operaram sem alertas nem indisponibilidade no mês.");
-            recomendacoes.add("Manter monitoramento preventivo ativo e revisar limiares antes de campanhas de alto tráfego.");
+            destaques.add("Todos os " + totalServidores + " servidor(es) monitorados operaram sem alertas nem quedas durante todo o mês.");
+            recomendacoes.add("Manter o acompanhamento mensal dos servidores e revisar a capacidade antes de campanhas com aumento de acessos.");
             return;
         }
 
         if (!top5.isEmpty() && top5.get(0).totalAlertas > 0) {
             ResumoRelatorio.ServidorResumo lider = top5.get(0);
             destaques.add("Servidor com maior volume de alertas: " + lider.nome + " (" + lider.totalAlertas
-                    + " ocorrências, " + lider.criticos + " críticas). O Top " + top5.size()
-                    + " concentrou " + fmt1(concentracaoTop5Pct) + "% dos alertas da empresa.");
+                    + " ocorrências, sendo " + lider.criticos + " críticas). Os " + top5.size()
+                    + " servidores do ranking concentraram " + fmt1(concentracaoTop5Pct) + "% dos alertas da empresa.");
         }
 
         if (downtimeTotalMin > 0) {
-            destaques.add("Indisponibilidade acumulada na frota: " + formatarDuracao(downtimeTotalMin)
-                    + " em " + totalQuedasDowntime + " evento(s) de downtime afetando "
+            destaques.add("Tempo total fora do ar nos servidores da empresa: " + formatarDuracao(downtimeTotalMin)
+                    + ", somando " + totalQuedasDowntime + " queda(s) em "
                     + servidoresComDowntime + " servidor(es).");
         } else {
-            destaques.add("Nenhum evento de indisponibilidade (downtime) registrado na frota durante o mês.");
+            destaques.add("Nenhuma queda ou indisponibilidade foi registrada nos servidores da empresa durante o mês.");
         }
 
         if (fin.impactoTotalUsd > 0) {
-            destaques.add("Impacto financeiro estimado por downtime: US$ " + fmt2(fin.impactoTotalUsd)
-                    + " (US$ " + fmt2(fin.prejuizoDowntimeUsd) + " em receita estimada + US$ "
-                    + fmt2(fin.custoInfraDowntimeUsd) + " de infraestrutura ociosa).");
+            destaques.add("Impacto financeiro estimado pelas quedas: US$ " + fmt2(fin.impactoTotalUsd)
+                    + " (US$ " + fmt2(fin.prejuizoDowntimeUsd) + " em perda estimada de receita + US$ "
+                    + fmt2(fin.custoInfraDowntimeUsd) + " pagos por servidores parados).");
         }
 
         Map.Entry<String, Integer> diaPico = contagemPorDia.entrySet().stream()
                 .max(Map.Entry.comparingByValue())
                 .orElse(null);
         if (diaPico != null) {
-            destaques.add("Dia de maior pressão operacional: " + diaPico.getKey() + ", com " + diaPico.getValue() + " alerta(s) na frota.");
+            destaques.add("Dia com maior volume de alertas: " + diaPico.getKey() + ", com " + diaPico.getValue() + " ocorrência(s) registrada(s).");
         }
 
         if (maiorIncidente != null) {
-            destaques.add("Incidente mais prolongado: " + maiorIncidente.resumo.servidor + " — "
+            destaques.add("Ocorrência mais demorada do mês: " + maiorIncidente.resumo.servidor + " — "
                     + maiorIncidente.resumo.componente + " (" + maiorIncidente.resumo.duracaoTexto + ").");
         }
 
-        // Recomendações gerenciais para o Geraldo
+        // Recomendações em linguagem clara para o Gestor
         if (abertos > 0) {
-            recomendacoes.add("Existem " + abertos + " ocorrência(s) ainda pendente(s) na frota — alinhar resolução imediata com o Analista de TI.");
+            recomendacoes.add("Existem " + abertos + " alerta(s) ainda em aberto nos servidores — alinhar o atendimento e o encerramento com a equipe técnica de TI.");
         }
         if (downtimeTotalMin > 0) {
-            recomendacoes.add("Priorizar plano de contingência/alta disponibilidade nos servidores com downtime registrado para reduzir perdas financeiras.");
+            recomendacoes.add("Avaliar medidas de continuidade (como servidor reserva ou distribuição de carga) para os servidores que saíram do ar, evitando novas paradas e perdas financeiras.");
         }
         if (!top5.isEmpty() && top5.get(0).totalAlertas >= 3) {
-            recomendacoes.add("Realizar revisão de capacidade (right-sizing) no servidor '" + top5.get(0).nome
-                    + "', líder de alertas no mês.");
+            recomendacoes.add("Verificar com a equipe de TI se o servidor '" + top5.get(0).nome
+                    + "' (líder de alertas no mês) precisa de reforço de capacidade ou ajustes de uso.");
         }
         ResumoRelatorio.ComponenteStats topHardware = componentes.stream()
                 .filter(c -> !"downtime".equals(c.chave))
@@ -804,18 +804,18 @@ public class CalculadoraMetricasService {
                 .orElse(null);
         if (topHardware != null && topHardware.total >= 3) {
             switch (topHardware.chave) {
-                case "ram" -> recomendacoes.add("Memória RAM liderou alertas de hardware: avaliar upgrade de memória ou otimização de serviços.");
-                case "cpu" -> recomendacoes.add("CPU liderou alertas de hardware: revisar gargalos em horários de pico e avaliar escalonamento de vCPUs.");
-                case "disco" -> recomendacoes.add("Disco liderou alertas de hardware: revisar retenção de logs e margem de armazenamento.");
-                case "rede" -> recomendacoes.add("Rede liderou alertas de hardware: investigar latência externa e capacidade de conexões simultâneas.");
+                case "ram" -> recomendacoes.add("Memória RAM concentrou a maioria dos alertas: avaliar aumento de memória ou otimização dos sistemas em execução.");
+                case "cpu" -> recomendacoes.add("Processamento (CPU) concentrou a maioria dos alertas: verificar horários de pico de acesso e avaliar reforço de processamento.");
+                case "disco" -> recomendacoes.add("Armazenamento (Disco) concentrou a maioria dos alertas: revisar limpeza de arquivos antigos e avaliar ampliação de espaço.");
+                case "rede" -> recomendacoes.add("Rede concentrou a maioria dos alertas: acompanhar estabilidade da conexão e capacidade para atender acessos simultâneos.");
                 default -> { }
             }
         }
         if ("piora".equals(tendenciaDirecao)) {
-            recomendacoes.add("Volume de alertas subiu na 2ª metade do mês — agendar revisão preventiva antes do próximo ciclo comercial.");
+            recomendacoes.add("O volume de alertas cresceu na 2ª metade do mês — programar uma revisão preventiva com a equipe de TI antes do próximo período de maior movimento.");
         }
         if (recomendacoes.isEmpty()) {
-            recomendacoes.add("Manter acompanhamento mensal da frota e calibrar limiares de alerta conforme crescimento do tráfego.");
+            recomendacoes.add("Manter o acompanhamento mensal dos servidores e revisar a capacidade antes de campanhas com aumento de acessos.");
         }
     }
 
@@ -835,7 +835,7 @@ public class CalculadoraMetricasService {
 
     private static String derivarTipoAlerta(String componente, String tipoUpper) {
         if ("POSSIVEL_DOWNTIME".equals(tipoUpper) || "instancia".equalsIgnoreCase(componente)) {
-            return "Indisponibilidade / queda de telemetria";
+            return "Servidor indisponível / sem comunicação";
         }
         String comp = componente == null ? "" : componente.toLowerCase(Locale.ROOT);
         if (comp.contains("cpu") || comp.contains("processamento")) {
@@ -844,12 +844,12 @@ public class CalculadoraMetricasService {
         if (comp.contains("ram") || comp.contains("memória") || comp.contains("memoria")) {
             return "CRITICO".equals(tipoUpper) || "CRÍTICO".equals(tipoUpper) ? "Uso crítico de RAM" : "Uso elevado de RAM";
         }
-        if (comp.contains("leitura")) return "I/O de leitura elevado";
-        if (comp.contains("escrita")) return "I/O de escrita elevado";
+        if (comp.contains("leitura")) return "Leitura em disco elevada";
+        if (comp.contains("escrita")) return "Gravação em disco elevada";
         if (comp.contains("disco") || comp.contains("armazenamento")) return "Espaço em disco elevado";
         if (comp.contains("download")) return "Alto tráfego de download";
         if (comp.contains("upload")) return "Alto tráfego de upload";
-        if (comp.contains("latência") || comp.contains("latencia")) return "Pico de latência";
+        if (comp.contains("latência") || comp.contains("latencia")) return "Pico de latência na rede";
         if (comp.contains("rede")) return "Anomalia de rede";
         return componente == null || componente.isBlank() ? "Alerta de monitoramento" : componente;
     }
@@ -881,19 +881,19 @@ public class CalculadoraMetricasService {
             return new String[]{
                     "vermelho",
                     "Crítico",
-                    "A frota registrou indisponibilidade ou instâncias em estado crítico no mês, demandando ação corretiva prioritária."
+                    "Os servidores da empresa registraram quedas ou situações críticas no mês, exigindo ação corretiva prioritária."
             };
         }
         if (srvAtencao > 0 || totalAlertas >= 5) {
             return new String[]{
                     "amarelo",
                     "Atenção",
-                    "A operação da empresa manteve boa disponibilidade, porém com oscilações que merecem acompanhamento preventivo."
+                    "Os servidores mantiveram boa disponibilidade, mas apresentaram oscilações que merecem acompanhamento preventivo."
             };
         }
         String resumo = totalAlertas == 0
-                ? "Excelente desempenho da frota: nenhum incidente ou indisponibilidade registrada no mês."
-                : "Frota saudável ao longo do mês, com baixo volume de ocorrências e sem quedas.";
+                ? "Excelente desempenho dos servidores: nenhum alerta ou queda registrada no mês."
+                : "Servidores saudáveis ao longo do mês, com baixo volume de alertas e sem quedas.";
         return new String[]{"verde", "Estável", resumo};
     }
 
