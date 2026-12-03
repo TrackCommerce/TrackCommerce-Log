@@ -35,8 +35,7 @@ import school.sptech.util.Formatador;
  * arquivo alertas.json. Opcionalmente abre chamados no Jira.
  *
  * Como executar:
- *   java -jar track-alertas.jar            -> executa UM ciclo e termina (use com cron/systemd)
- *   java -jar track-alertas.jar --loop     -> executa a cada INTERVALO_MINUTOS
+ *   java -jar track-alertas.jar            -> executa UM ciclo e termina (agendado via cron a cada 1 minuto)
  *   java -jar track-alertas.jar --offline  -> não usa banco, S3 nem Jira (só a pasta local)
  *   java -jar track-alertas.jar --local --gold-dir=<pasta> --alertas-dir=<pasta>
  *                                          -> teste local apontando pastas de leitura e gravação
@@ -50,7 +49,6 @@ public class Main {
 
     public static void main(String[] args) {
         Config config = Config.carregar();
-        Boolean modoLoop = false;
         Boolean modoLocal = false;
         Boolean goldDirInformado = false;
         Boolean silverDirInformado = false;
@@ -59,9 +57,7 @@ public class Main {
         // Lê os argumentos da linha de comando para execução do arquivo.
         for (Integer i = 0; i < args.length; i++) {
             String arg = args[i];
-            if (arg.equals("--loop")) {
-                modoLoop = true;
-            } else if (arg.equals("--offline")) {
+            if (arg.equals("--offline")) {
                 config.setModoOffline(true);
             } else if (arg.equals("--local")) {
                 modoLocal = true;
@@ -118,25 +114,7 @@ public class Main {
                     + " | Alertas: " + config.getAlertasDirLocal() + "/<empresa>/alertas.json");
         }
 
-        if (!modoLoop) {
-            executarCiclo(config);
-            return;
-        }
-
-        // Modo --loop: repete o ciclo e espera o intervalo configurado entre uma execução e outra.
-        while (true) {
-            executarCiclo(config);
-            try {
-                Long esperaMilissegundos = config.getIntervaloMinutos() * 60L * 1000L;
-                Thread.sleep(esperaMilissegundos);
-            } catch (InterruptedException e) {
-                // InterruptedException: lançada quando alguém pede para a thread parar durante a espera
-                // (ex.: Ctrl+C ou encerramento do serviço). Restauramos o sinal e saímos do laço.
-                Thread.currentThread().interrupt();
-                System.out.println("Agendamento interrompido. Encerrando.");
-                break;
-            }
-        }
+        executarCiclo(config);
     }
 
     private static void aplicarDowntimeMinutos(Config config, String texto) {
@@ -169,7 +147,6 @@ public class Main {
 
     private static void imprimirAjuda() {
         System.out.println("Uso: java -jar track-alertas.jar [opções]");
-        System.out.println("  --loop                     Executa em ciclos a cada INTERVALO_MINUTOS");
         System.out.println("  --offline                  Desativa Banco, S3 e Jira");
         System.out.println("  --local                    Ativa modo teste local (equivalente a --offline com resolução local de pastas)");
         System.out.println("  --gold-dir=<pasta>         Define a pasta local de leitura do Gold");
@@ -249,8 +226,7 @@ public class Main {
             // IOException: falha ao ler/gravar o alertas.json (arquivo corrompido, sem permissão, disco cheio).
             System.err.println("[ERRO] Falha ao acessar o alertas.json: " + e.getMessage());
         } catch (RuntimeException e) {
-            // RuntimeException: qualquer erro inesperado de programação/dados. É capturada para que, no
-            // modo --loop, um ciclo com problema não derrube o agendamento dos próximos ciclos.
+            // RuntimeException: qualquer erro inesperado de programação/dados durante o ciclo.
             System.err.println("[ERRO] Falha geral no ciclo: " + e.getMessage());
         }
         System.out.println("Ciclo finalizado");
