@@ -343,7 +343,13 @@ public class GoldReader {
         if (!Formatador.textoVazio(tsUltimo)) {
             adicionarPontoSeNumero(obterOuCriarHistorico(raiz, "cpu"), tsUltimo, "cpu_percent", raiz.path("cpu").path("atual").path("uso_percent"));
             adicionarPontoSeNumero(obterOuCriarHistorico(raiz, "ram"), tsUltimo, "ram_percent", raiz.path("ram").path("atual").path("uso_percent"));
-            adicionarPontoSeNumero(obterOuCriarHistorico(raiz, "disco"), tsUltimo, "disco_percent", raiz.path("disco").path("atual").path("uso_percent"));
+            ObjectNode discoPonto = obterOuCriarHistorico(raiz, "disco").addObject().put("timestamp", tsUltimo);
+            copiarSeNumero(discoPonto, "disco_percent", raiz.path("disco").path("atual").path("uso_percent"));
+            copiarSeNumero(discoPonto, "disco_leitura_bytes_s", raiz.path("disco").path("atual").path("leitura_bytes_s"));
+            copiarSeNumero(discoPonto, "disco_escrita_bytes_s", raiz.path("disco").path("atual").path("escrita_bytes_s"));
+            ObjectNode redePonto = obterOuCriarHistorico(raiz, "rede").addObject().put("timestamp", tsUltimo);
+            copiarSeNumero(redePonto, "rede_download_bytes_s", raiz.path("rede").path("atual").path("download_bytes_s"));
+            copiarSeNumero(redePonto, "rede_upload_bytes_s", raiz.path("rede").path("atual").path("upload_bytes_s"));
         }
         return raiz;
     }

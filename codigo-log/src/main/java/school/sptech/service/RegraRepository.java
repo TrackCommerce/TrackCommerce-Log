@@ -27,21 +27,26 @@ public class RegraRepository {
     // ATRIBUTOS
     // ==================================================================
 
-    // Modelagem TrackCommerce atual: limites específicos por instância/componente.
+    // Modelagem TrackCommerce atual: considera toda instância ativa e aplica limites de instancia_componente ou padrão do catálogo.
     private static final String SQL_REGRAS = """
             SELECT ic.id_instancia_componente, e.id_empresa, e.razao_social AS empresa_nome,
                    i.nome AS instancia, i.identificador, c.nome AS componente,
-                   c.unidade_medida, ic.alerta_moderado, ic.alerta_critico,
+                   c.unidade_medida,
+                   COALESCE(ic.alerta_moderado, c.alerta_moderado_padrao) AS alerta_moderado,
+                   COALESCE(ic.alerta_critico, c.alerta_critico_padrao) AS alerta_critico,
+                   CASE WHEN ic.id_instancia_componente IS NULL THEN 1 ELSE 0 END AS usou_padrao_sql,
                    ig.jira_url, ig.jira_email, ig.codigo_api, ig.jira_project_key
-            FROM instancia_componente ic
-            JOIN instancia i ON i.id_instancia = ic.fk_instancia
+            FROM instancia i
             JOIN empresa e ON e.id_empresa = i.fk_empresa
-            JOIN componente c ON c.id_componente = ic.fk_componente
+            JOIN componente c ON c.nome IN ('CPU','Memoria RAM','Armazenamento',
+                                            'Leitura de Disco','Escrita de Disco',
+                                            'Rede - Download','Rede - Upload')
+            LEFT JOIN instancia_componente ic
+                   ON ic.fk_instancia = i.id_instancia
+                  AND ic.fk_componente = c.id_componente
             LEFT JOIN integracao ig ON ig.fk_empresa = e.id_empresa
-            WHERE ic.ativo = 1 AND i.ativo = 1
-              AND c.nome IN ('CPU','Memoria RAM','Armazenamento',
-                             'Leitura de Disco','Escrita de Disco',
-                             'Rede - Download','Rede - Upload')
+            WHERE i.ativo = 1
+              AND (ic.id_instancia_componente IS NULL OR ic.ativo = 1)
             """;
 
     // Executor de SQL.
@@ -79,7 +84,8 @@ public class RegraRepository {
             String unidade = paraTexto(linha.get("unidade_medida"));
             Double moderado = paraDecimal(linha.get("alerta_moderado"));
             Double critico = paraDecimal(linha.get("alerta_critico"));
-            Boolean usouPadrao = false;
+            Integer usouPadraoSql = paraInteiro(linha.get("usou_padrao_sql"));
+            Boolean usouPadrao = usouPadraoSql != null && usouPadraoSql == 1;
 
             AlertaPadraoDto padrao = alertaPadraoRepository.buscar(componente);
 

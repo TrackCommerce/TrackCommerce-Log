@@ -136,7 +136,7 @@ public class Config {
                 ? "alertas.json" : normalizarPrefixo(prefixoGold) + "/alertas.json"));
         config.setAlertasPadraoJson(env("ALERTAS_PADRAO_JSON", "./alertas_padrao.json"));
         config.setJanelaMinutos(envInteiro("JANELA_MINUTOS", 15));
-        Integer downtimePadrao = envInteiro("DOWNTIME_MINUTOS", 9);
+        Integer downtimePadrao = envInteiro("DOWNTIME_MINUTOS", 6);
         config.setTelemetriaMaxMinutos(envInteiro("TELEMETRIA_MAX_MINUTOS", downtimePadrao));
         config.setIntervaloMinutos(envInteiro("INTERVALO_MINUTOS", 60));
         config.setModoOffline(envBooleano("MODO_OFFLINE", false));

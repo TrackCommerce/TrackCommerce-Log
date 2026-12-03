@@ -62,7 +62,7 @@ public class AlertaStore {
     // Identificação padrão do alerta de possível downtime na instância.
     private static final String COMPONENTE_DOWNTIME = "Instancia";
     private static final String UNIDADE_DOWNTIME = "min";
-    private static final int DOWNTIME_PADRAO_MINUTOS = 9;
+    private static final int DOWNTIME_PADRAO_MINUTOS = 6;
 
     // Caminho absoluto do alertas.json.
     private final Path arquivo;
@@ -103,7 +103,7 @@ public class AlertaStore {
     // Fluxo principal
     // ------------------------------------------------------------------------------------
 
-    /** Atualiza o alertas.json com base nas regras e no Gold usando o limite padrão de 9 minutos de downtime. */
+    /** Atualiza o alertas.json com base nas regras e no Gold usando o limite padrão de 6 minutos de downtime. */
     public Resultado atualizar(List<Regra> regras, GoldReader goldReader) throws IOException {
         return atualizar(regras, goldReader, DOWNTIME_PADRAO_MINUTOS, LocalDateTime.now());
     }

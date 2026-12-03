@@ -175,7 +175,7 @@ public class Main {
         System.out.println("  --gold-dir=<pasta>         Define a pasta local de leitura do Gold");
         System.out.println("  --silver-dir=<pasta>       Define a pasta local de leitura do Silver");
         System.out.println("  --alertas-dir=<pasta>      Define a pasta base local para gravar <empresa>/alertas.json");
-        System.out.println("  --downtime-minutos=<N>     Define o limite em minutos para POSSIVEL_DOWNTIME (padrão: 9)");
+        System.out.println("  --downtime-minutos=<N>     Define o limite em minutos para POSSIVEL_DOWNTIME (padrão: 6)");
     }
 
     /** Ciclos: carregam as regras, atualizam o alertas.json por empresa e notificam. */
