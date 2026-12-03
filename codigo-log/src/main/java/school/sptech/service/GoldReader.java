@@ -313,23 +313,46 @@ public class GoldReader {
         if (hist15m.isArray() && hist15m.size() > 0) {
             ArrayNode cpuHist = obterOuCriarHistorico(raiz, "cpu");
             ArrayNode ramHist = obterOuCriarHistorico(raiz, "ram");
+            ArrayNode swapHist = obterOuCriarHistorico(raiz, "swap");
             ArrayNode discoHist = obterOuCriarHistorico(raiz, "disco");
             ArrayNode redeHist = obterOuCriarHistorico(raiz, "rede");
 
             for (JsonNode reg : hist15m) {
                 String ts = textoOuNulo(reg.path("timestamp"));
                 if (Formatador.textoVazio(ts)) continue;
-                adicionarPontoSeNumero(cpuHist, ts, "cpu_percent", reg.path("cpu_percent"));
+                ObjectNode cPonto = cpuHist.addObject().put("timestamp", ts);
+                copiarSeNumero(cPonto, "cpu_percent", reg.path("cpu_percent"));
+                copiarSeNumero(cPonto, "load_1m", reg.path("load_1m"));
+                copiarSeNumero(cPonto, "cpu_iowait_pct", reg.path("cpu_iowait_pct"));
+
                 adicionarPontoSeNumero(ramHist, ts, "ram_percent", reg.path("ram_percent"));
+
+                ObjectNode sPonto = swapHist.addObject().put("timestamp", ts);
+                copiarSeNumero(sPonto, "swap_percent", reg.path("swap_percent"));
+                copiarSeNumero(sPonto, "swap_sout_mb_s", reg.path("swap_sout_mb_s"));
+
                 ObjectNode dPonto = discoHist.addObject().put("timestamp", ts);
                 copiarSeNumero(dPonto, "disco_percent", reg.path("disco_percent"));
+                copiarSeNumero(dPonto, "disco_latencia_ms", reg.path("disco_latencia_ms"));
+                copiarSeNumero(dPonto, "disco_iops_total", reg.path("disco_iops_total"));
                 if (reg.path("disco_leitura_mb_s").isNumber()) {
+                    dPonto.put("disco_leitura_mb_s", reg.path("disco_leitura_mb_s").asDouble());
                     dPonto.put("disco_leitura_bytes_s", reg.path("disco_leitura_mb_s").asDouble() * 1_000_000.0);
                 }
                 if (reg.path("disco_escrita_mb_s").isNumber()) {
+                    dPonto.put("disco_escrita_mb_s", reg.path("disco_escrita_mb_s").asDouble());
                     dPonto.put("disco_escrita_bytes_s", reg.path("disco_escrita_mb_s").asDouble() * 1_000_000.0);
                 }
+
                 ObjectNode rPonto = redeHist.addObject().put("timestamp", ts);
+                copiarSeNumero(rPonto, "rede_download_mb_m", reg.path("rede_download_mb_m"));
+                copiarSeNumero(rPonto, "rede_upload_mb_m", reg.path("rede_upload_mb_m"));
+                copiarSeNumero(rPonto, "globalping_latencia_ms", reg.path("globalping_latencia_ms"));
+                copiarSeNumero(rPonto, "globalping_perda_pacotes", reg.path("globalping_perda_pacotes"));
+                copiarSeNumero(rPonto, "rede_established_pct", reg.path("rede_established_pct"));
+                copiarSeNumero(rPonto, "rede_perda_pacotes_local", reg.path("rede_perda_pacotes_local"));
+                copiarSeNumero(rPonto, "rede_download_mil_pacotes_m", reg.path("rede_download_mil_pacotes_m"));
+                copiarSeNumero(rPonto, "rede_upload_mil_pacotes_m", reg.path("rede_upload_mil_pacotes_m"));
                 if (reg.path("rede_download_mb_m").isNumber()) {
                     rPonto.put("rede_download_bytes_s", (reg.path("rede_download_mb_m").asDouble() * 1_048_576.0) / 60.0);
                 }
@@ -341,15 +364,35 @@ public class GoldReader {
         }
 
         if (!Formatador.textoVazio(tsUltimo)) {
-            adicionarPontoSeNumero(obterOuCriarHistorico(raiz, "cpu"), tsUltimo, "cpu_percent", raiz.path("cpu").path("atual").path("uso_percent"));
+            ObjectNode cpuPonto = obterOuCriarHistorico(raiz, "cpu").addObject().put("timestamp", tsUltimo);
+            copiarSeNumero(cpuPonto, "cpu_percent", raiz.path("cpu").path("atual").path("uso_percent"));
+            copiarSeNumero(cpuPonto, "load_1m", raiz.path("cpu").path("atual").path("load_average").path("1m"));
+            copiarSeNumero(cpuPonto, "cpu_iowait_pct", raiz.path("cpu").path("atual").path("modos_percent").path("iowait"));
+
             adicionarPontoSeNumero(obterOuCriarHistorico(raiz, "ram"), tsUltimo, "ram_percent", raiz.path("ram").path("atual").path("uso_percent"));
+
+            ObjectNode swapPonto = obterOuCriarHistorico(raiz, "swap").addObject().put("timestamp", tsUltimo);
+            copiarSeNumero(swapPonto, "swap_percent", raiz.path("swap").path("atual").path("uso_percent"));
+            copiarSeNumero(swapPonto, "swap_sout_mb_s", raiz.path("swap").path("atual").path("sout_mb_s"));
+
             ObjectNode discoPonto = obterOuCriarHistorico(raiz, "disco").addObject().put("timestamp", tsUltimo);
             copiarSeNumero(discoPonto, "disco_percent", raiz.path("disco").path("atual").path("uso_percent"));
             copiarSeNumero(discoPonto, "disco_leitura_bytes_s", raiz.path("disco").path("atual").path("leitura_bytes_s"));
             copiarSeNumero(discoPonto, "disco_escrita_bytes_s", raiz.path("disco").path("atual").path("escrita_bytes_s"));
+            copiarSeNumero(discoPonto, "disco_latencia_ms", raiz.path("disco").path("atual").path("latencia_ms").path("media"));
+            copiarSeNumero(discoPonto, "disco_iops_total", raiz.path("disco").path("atual").path("iops").path("total"));
+
             ObjectNode redePonto = obterOuCriarHistorico(raiz, "rede").addObject().put("timestamp", tsUltimo);
             copiarSeNumero(redePonto, "rede_download_bytes_s", raiz.path("rede").path("atual").path("download_bytes_s"));
             copiarSeNumero(redePonto, "rede_upload_bytes_s", raiz.path("rede").path("atual").path("upload_bytes_s"));
+            copiarSeNumero(redePonto, "rede_download_mb_m", raiz.path("rede").path("atual").path("volume_download_mb_m"));
+            copiarSeNumero(redePonto, "rede_upload_mb_m", raiz.path("rede").path("atual").path("volume_upload_mb_m"));
+            copiarSeNumero(redePonto, "rede_established_pct", raiz.path("rede").path("atual").path("conexoes").path("established_pct"));
+            copiarSeNumero(redePonto, "rede_perda_pacotes_local", raiz.path("rede").path("atual").path("perda_pacotes_local"));
+            copiarSeNumero(redePonto, "rede_download_mil_pacotes_m", raiz.path("rede").path("atual").path("pacotes_download_mil_m"));
+            copiarSeNumero(redePonto, "rede_upload_mil_pacotes_m", raiz.path("rede").path("atual").path("pacotes_upload_mil_m"));
+            copiarSeNumero(redePonto, "globalping_latencia_ms", raiz.path("rede").path("globalping").path("latencia_externa_ms"));
+            copiarSeNumero(redePonto, "globalping_perda_pacotes", raiz.path("rede").path("globalping").path("perda_externa_pacotes"));
         }
         return raiz;
     }
@@ -394,7 +437,7 @@ public class GoldReader {
     /** Converte CSV Silver (;, cabeçalho) para o mesmo formato de historico usado pelo avaliador. */
     private JsonNode csvParaGold(String conteudo) throws IOException {
         ObjectNode raiz = objectMapper.createObjectNode();
-        for (String secao : new String[]{"cpu", "ram", "disco", "rede"}) {
+        for (String secao : new String[]{"cpu", "ram", "swap", "disco", "rede"}) {
             raiz.putObject(secao).putArray("historico");
         }
         try (CSVParser parser = CSVFormat.DEFAULT.builder().setDelimiter(';')
@@ -408,7 +451,7 @@ public class GoldReader {
                 String ts = linha.get("timestamp").trim();
                 try { LocalDateTime.parse(ts, FORMATO); }
                 catch (DateTimeParseException e) { continue; }
-                for (String secao : new String[]{"cpu", "ram", "disco", "rede"}) {
+                for (String secao : new String[]{"cpu", "ram", "swap", "disco", "rede"}) {
                     ArrayNode historico = (ArrayNode) raiz.path(secao).path("historico");
                     ObjectNode ponto = historico.addObject();
                     ponto.put("timestamp", ts);
@@ -429,10 +472,20 @@ public class GoldReader {
 
     private String[] camposDaSecao(String secao) {
         return switch (secao) {
-            case "cpu" -> new String[]{"cpu_percent"};
+            case "cpu" -> new String[]{"cpu_percent", "load_1m", "cpu_iowait_pct"};
             case "ram" -> new String[]{"ram_percent"};
-            case "disco" -> new String[]{"disco_percent", "disco_leitura_bytes_s", "disco_escrita_bytes_s"};
-            case "rede" -> new String[]{"rede_download_bytes_s", "rede_upload_bytes_s"};
+            case "swap" -> new String[]{"swap_percent", "swap_sout_mb_s"};
+            case "disco" -> new String[]{
+                    "disco_percent", "disco_leitura_bytes_s", "disco_escrita_bytes_s",
+                    "disco_leitura_mb_s", "disco_escrita_mb_s", "disco_latencia_ms", "disco_iops_total"
+            };
+            case "rede" -> new String[]{
+                    "rede_download_bytes_s", "rede_upload_bytes_s",
+                    "rede_download_mb_m", "rede_upload_mb_m",
+                    "globalping_latencia_ms", "globalping_perda_pacotes",
+                    "rede_established_pct", "rede_perda_pacotes_local",
+                    "rede_download_mil_pacotes_m", "rede_upload_mil_pacotes_m"
+            };
             default -> new String[0];
         };
     }
@@ -490,7 +543,7 @@ public class GoldReader {
         }
 
         LocalDateTime maior = null;
-        for (String secao : new String[]{"cpu", "ram", "disco", "rede"}) {
+        for (String secao : new String[]{"cpu", "ram", "swap", "disco", "rede"}) {
             for (JsonNode registro : gold.path(secao).path("historico")) {
                 String tsTexto = textoOuNulo(registro.path("timestamp"));
                 if (Formatador.textoVazio(tsTexto)) {

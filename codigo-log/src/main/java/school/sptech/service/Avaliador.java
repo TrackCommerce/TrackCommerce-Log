@@ -22,10 +22,22 @@ public final class Avaliador {
     // ==================================================================
 
     /**
-     * Compara o valor com os limites. A ordem do if importa: o crítico é verificado primeiro,
-     * porque todo valor crítico também é maior que o moderado.
+     * Compara o valor com os limites. Suporta tanto limites crescentes (critico >= moderado, ex.: CPU 70/85%)
+     * quanto decrescentes (critico < moderado, ex.: Conexões ESTABLISHED 60/40%).
      */
     public static Nivel avaliar(Double valor, Double moderado, Double critico) {
+        if (valor == null || moderado == null || critico == null) {
+            return Nivel.NORMAL;
+        }
+        if (critico < moderado) {
+            if (valor <= critico) {
+                return Nivel.CRITICO;
+            }
+            if (valor <= moderado) {
+                return Nivel.MODERADO;
+            }
+            return Nivel.NORMAL;
+        }
         if (valor >= critico) {
             return Nivel.CRITICO;
         }

@@ -67,13 +67,25 @@ public class AlertaPadraoRepository {
      * de negócio da empresa. Unidades: % para uso, MB/s para disco e Mbps para rede.
      */
     private void carregarPadroesEmbutidos() {
-        adicionar(new AlertaPadraoDto("CPU", "%", 70.0, 90.0));
-        adicionar(new AlertaPadraoDto("Memoria RAM", "%", 75.0, 90.0));
-        adicionar(new AlertaPadraoDto("Armazenamento", "%", 80.0, 90.0));
-        adicionar(new AlertaPadraoDto("Leitura de Disco", "MB/s", 100.0, 200.0));
-        adicionar(new AlertaPadraoDto("Escrita de Disco", "MB/s", 100.0, 200.0));
-        adicionar(new AlertaPadraoDto("Rede - Download", "Mbps", 500.0, 800.0));
-        adicionar(new AlertaPadraoDto("Rede - Upload", "Mbps", 500.0, 800.0));
+        adicionar(new AlertaPadraoDto("CPU", "%", 70.0, 85.0));
+        adicionar(new AlertaPadraoDto("Memoria RAM", "%", 70.0, 85.0));
+        adicionar(new AlertaPadraoDto("Armazenamento", "%", 70.0, 80.0));
+        adicionar(new AlertaPadraoDto("Leitura de Disco", "MB/s", 50.0, 100.0));
+        adicionar(new AlertaPadraoDto("Escrita de Disco", "MB/s", 50.0, 100.0));
+        adicionar(new AlertaPadraoDto("Rede - Download", "MB/m", 100.0, 150.0));
+        adicionar(new AlertaPadraoDto("Rede - Upload", "MB/m", 100.0, 150.0));
+        adicionar(new AlertaPadraoDto("Rede - Ping Externo", "ms", 100.0, 250.0));
+        adicionar(new AlertaPadraoDto("CPU - Load Average", "load", 2.0, 4.0));
+        adicionar(new AlertaPadraoDto("CPU - IOwait", "%", 7.0, 15.0));
+        adicionar(new AlertaPadraoDto("Memoria Swap", "%", 50.0, 80.0));
+        adicionar(new AlertaPadraoDto("Swap - Paginacao", "MB/s", 1.0, 5.0));
+        adicionar(new AlertaPadraoDto("Disco - Latencia", "ms", 20.0, 50.0));
+        adicionar(new AlertaPadraoDto("Disco - IOPS", "IOPS", 500.0, 1000.0));
+        adicionar(new AlertaPadraoDto("Rede - Conexoes ESTABLISHED", "%", 60.0, 40.0));
+        adicionar(new AlertaPadraoDto("Rede - Perda de Pacotes Local", "pacotes", 5.0, 20.0));
+        adicionar(new AlertaPadraoDto("Rede - Perda de Pacotes Externa", "pacotes", 1.0, 3.0));
+        adicionar(new AlertaPadraoDto("Rede - Pacotes Download", "mil pct/m", 500.0, 1000.0));
+        adicionar(new AlertaPadraoDto("Rede - Pacotes Upload", "mil pct/m", 500.0, 1000.0));
     }
 
     /** Lê o alertas_padrao.json (se existir) e adiciona/substitui os valores válidos. */
@@ -115,9 +127,9 @@ public class AlertaPadraoRepository {
             System.err.println("[AVISO] Alerta padrão ignorado (" + novo.getComponente() + "): informe moderado e crítico.");
             return false;
         }
-        if (novo.getModerado() < 0 || novo.getCritico() < 0 || novo.getModerado() > novo.getCritico()) {
+        if (novo.getModerado() < 0 || novo.getCritico() < 0) {
             System.err.println("[AVISO] Alerta padrão ignorado (" + novo.getComponente()
-                    + "): é preciso 0 <= moderado <= crítico.");
+                    + "): moderado e crítico devem ser >= 0.");
             return false;
         }
         if (novo.getUnidade() == null) {

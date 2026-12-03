@@ -38,9 +38,7 @@ public class RegraRepository {
                    ig.jira_url, ig.jira_email, ig.codigo_api, ig.jira_project_key
             FROM instancia i
             JOIN empresa e ON e.id_empresa = i.fk_empresa
-            JOIN componente c ON c.nome IN ('CPU','Memoria RAM','Armazenamento',
-                                            'Leitura de Disco','Escrita de Disco',
-                                            'Rede - Download','Rede - Upload')
+            CROSS JOIN componente c
             LEFT JOIN instancia_componente ic
                    ON ic.fk_instancia = i.id_instancia
                   AND ic.fk_componente = c.id_componente

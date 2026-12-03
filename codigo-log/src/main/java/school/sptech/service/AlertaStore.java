@@ -164,7 +164,7 @@ public class AlertaStore {
             }
 
             for (Regra regra : grupo) {
-                Fonte fonte = FonteResolver.para(regra.getComponente());
+                Fonte fonte = FonteResolver.para(regra.getComponente(), regra.getUnidade());
                 if (fonte == null) {
                     continue;
                 }
