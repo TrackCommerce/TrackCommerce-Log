@@ -11,9 +11,11 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 
-// java.time: LocalDateTime = data e hora; Duration calcula minutos sem atualização; DateTimeFormatter define o formato do texto; DateTimeParseException é lançada quando o texto não está nesse formato.
+// java.time: LocalDateTime = data e hora; ZoneId/ZonedDateTime fixam o fuso de Brasília; Duration calcula minutos sem atualização; DateTimeFormatter define o formato do texto; DateTimeParseException é lançada quando o texto não está nesse formato.
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 
@@ -63,6 +65,8 @@ public class AlertaStore {
     private static final String COMPONENTE_DOWNTIME = "Instancia";
     private static final String UNIDADE_DOWNTIME = "min";
     private static final int DOWNTIME_PADRAO_MINUTOS = 6;
+    private static final ZoneId ZONA_BRASILIA = ZoneId.of("America/Sao_Paulo");
+    private static final int TOLERANCIA_CORTE_MINUTOS = 5;
 
     // Caminho absoluto do alertas.json.
     private final Path arquivo;
@@ -105,12 +109,12 @@ public class AlertaStore {
 
     /** Atualiza o alertas.json com base nas regras e no Gold usando o limite padrão de 6 minutos de downtime. */
     public Resultado atualizar(List<Regra> regras, GoldReader goldReader) throws IOException {
-        return atualizar(regras, goldReader, DOWNTIME_PADRAO_MINUTOS, LocalDateTime.now());
+        return atualizar(regras, goldReader, DOWNTIME_PADRAO_MINUTOS, agoraBrasilia());
     }
 
     /** Atualiza o alertas.json com base nas regras, no Gold e no limite configurado de downtime. */
     public Resultado atualizar(List<Regra> regras, GoldReader goldReader, Integer limiteDowntimeMinutos) throws IOException {
-        return atualizar(regras, goldReader, limiteDowntimeMinutos, LocalDateTime.now());
+        return atualizar(regras, goldReader, limiteDowntimeMinutos, agoraBrasilia());
     }
 
     /** Atualiza o alertas.json usando uma data/hora de referência explícita (útil para testes determinísticos). */
@@ -120,7 +124,7 @@ public class AlertaStore {
         LocalDateTime ultimaData = lerData(raiz.getAlertasDias().getData()); // null na primeira execução
         int limiteDowntime = (limiteDowntimeMinutos != null && limiteDowntimeMinutos > 0)
                 ? limiteDowntimeMinutos : DOWNTIME_PADRAO_MINUTOS;
-        LocalDateTime referenciaAgora = (agora != null) ? agora : LocalDateTime.now();
+        LocalDateTime referenciaAgora = (agora != null) ? agora : agoraBrasilia();
 
         // Agrupa as regras por máquina (empresa + identificador), mantendo a ordem em que chegaram.
         Map<String, List<Regra>> porMaquina = new LinkedHashMap<>();
@@ -292,8 +296,8 @@ public class AlertaStore {
             }
 
         } else if (corteBase != null) {
-            // Sem alerta aberto: não há o que fechar, só examina o que é novo.
-            LocalDateTime corte = maiorFim(maquina, corteBase);
+            // Sem alerta aberto: examina dados novos com margem de tolerância para atraso do ETL, respeitando o fim do próprio componente.
+            LocalDateTime corte = maiorFim(maquina, regra.getComponente(), corteBase.minusMinutes(TOLERANCIA_CORTE_MINUTOS));
             for (Ponto ponto : serie) {
                 if (ponto.getTs().isAfter(corte)) {
                     pontos.add(ponto);
@@ -334,6 +338,10 @@ public class AlertaStore {
         List<Intervalo> resultado = new ArrayList<>();
         Intervalo atual = null;
 
+        boolean regraInvertida = regra.getModerado() != null
+                && regra.getCritico() != null
+                && regra.getCritico() < regra.getModerado();
+
         for (Ponto ponto : pontos) {
             Nivel nivel = Avaliador.avaliar(ponto.getValor(), regra.getModerado(), regra.getCritico());
 
@@ -345,8 +353,8 @@ public class AlertaStore {
             if (nivel != Nivel.NORMAL) {
                 if (atual == null) {
                     atual = new Intervalo(nivel, ponto.getTs(), ponto.getValor());
-                } else if (ponto.getValor() > atual.getPico()) {
-                    atual.setPico(ponto.getValor()); // guarda o maior valor visto (pico)
+                } else if (regraInvertida ? ponto.getValor() < atual.getPico() : ponto.getValor() > atual.getPico()) {
+                    atual.setPico(ponto.getValor()); // guarda o valor mais crítico visto (pico)
                 }
             }
         }
@@ -403,8 +411,8 @@ public class AlertaStore {
         return null;
     }
 
-    /** Maior entre a base e o fim dos alertas de componente já encerrados da máquina (tudo até aí já foi lido). */
-    private LocalDateTime maiorFim(MaquinaDto maquina, LocalDateTime base) {
+    /** Maior entre a base e o fim dos alertas já encerrados deste componente na máquina. */
+    private LocalDateTime maiorFim(MaquinaDto maquina, String componente, LocalDateTime base) {
         LocalDateTime maior = base;
         for (AlertaItemDto alerta : maquina.getAlertas()) {
             if (alerta.getDataFimAlerta() == null) {
@@ -414,12 +422,19 @@ public class AlertaStore {
                     || Nivel.POSSIVEL_DOWNTIME.name().equals(alerta.getTipoAlerta())) {
                 continue;
             }
+            if (componente != null && !componente.equals(alerta.getComponenteEmAlerta())) {
+                continue;
+            }
             LocalDateTime fim = lerTimestamp(alerta.getDataFimAlerta());
-            if (fim != null && fim.isAfter(maior)) {
+            if (fim != null && (maior == null || fim.isAfter(maior))) {
                 maior = fim;
             }
         }
         return maior;
+    }
+
+    private static LocalDateTime agoraBrasilia() {
+        return ZonedDateTime.now(ZONA_BRASILIA).toLocalDateTime();
     }
 
     /** Recalcula quantos alertas estão sem fim por máquina e quantas máquinas têm alerta aberto. */
