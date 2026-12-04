@@ -114,12 +114,18 @@ public class AlertaStore {
 
     /** Atualiza o alertas.json com base nas regras, no Gold e no limite configurado de downtime. */
     public Resultado atualizar(List<Regra> regras, GoldReader goldReader, Integer limiteDowntimeMinutos) throws IOException {
-        return atualizar(regras, goldReader, limiteDowntimeMinutos, agoraBrasilia());
+        return atualizar(regras, goldReader, limiteDowntimeMinutos, agoraBrasilia(), false);
     }
 
     /** Atualiza o alertas.json usando uma data/hora de referência explícita (útil para testes determinísticos). */
     public Resultado atualizar(List<Regra> regras, GoldReader goldReader,
                                Integer limiteDowntimeMinutos, LocalDateTime agora) throws IOException {
+        return atualizar(regras, goldReader, limiteDowntimeMinutos, agora, false);
+    }
+
+    /** Atualiza o alertas.json com suporte opcional a varredura completa do histórico (--historico). */
+    public Resultado atualizar(List<Regra> regras, GoldReader goldReader,
+                               Integer limiteDowntimeMinutos, LocalDateTime agora, boolean modoHistorico) throws IOException {
         Resultado resultado = new Resultado();
         LocalDateTime ultimaData = lerData(raiz.getAlertasDias().getData()); // null na primeira execução
         int limiteDowntime = (limiteDowntimeMinutos != null && limiteDowntimeMinutos > 0)
@@ -141,9 +147,13 @@ public class AlertaStore {
         for (List<Regra> grupo : porMaquina.values()) {
             Regra base = grupo.get(0);
 
+            MaquinaDto maquinaExistente = buscarMaquina(base.getIdentificador());
+            boolean nova = (maquinaExistente == null);
+            boolean incluirHistoricoCompleto = modoHistorico || nova;
+
             JsonNode gold;
             try {
-                gold = goldReader.ler(base.getEmpresaId(), base.getIdentificador());
+                gold = goldReader.ler(base.getEmpresaId(), base.getIdentificador(), incluirHistoricoCompleto);
             } catch (IOException e) {
                 // IOException: o Gold da máquina não existe (ETL ainda não rodou para ela) ou está ilegível.
                 // Esta máquina é pulada neste ciclo, as demais continuam normalmente.
@@ -152,8 +162,7 @@ public class AlertaStore {
                 continue;
             }
 
-            MaquinaDto maquina = buscarMaquina(base.getIdentificador());
-            Boolean nova = (maquina == null);
+            MaquinaDto maquina = maquinaExistente;
             if (nova) {
                 maquina = new MaquinaDto();
                 maquina.setUuid(base.getIdentificador());
@@ -161,11 +170,8 @@ public class AlertaStore {
             }
             maquina.setEmpresa(base.getEmpresaNome());
 
-            // Máquina nova: lê todo o histórico (corte nulo). Máquina antiga: só o que veio depois da última data.
-            LocalDateTime corteBase = ultimaData;
-            if (nova) {
-                corteBase = null;
-            }
+            // Máquina nova ou modo --historico: lê todo o histórico (corte nulo). Caso contrário, lê após última verificação.
+            LocalDateTime corteBase = incluirHistoricoCompleto ? null : ultimaData;
 
             for (Regra regra : grupo) {
                 Fonte fonte = FonteResolver.para(regra.getComponente(), regra.getUnidade());
@@ -175,12 +181,49 @@ public class AlertaStore {
                 processarComponente(maquina, regra, goldReader.serie(gold, fonte), corteBase, resultado);
             }
 
+            if (incluirHistoricoCompleto) {
+                detectarDowntimesHistoricos(maquina, gold, goldReader, limiteDowntime);
+            }
             processarDowntime(maquina, base, gold, goldReader, limiteDowntime, referenciaAgora, resultado);
         }
 
         atualizarContadores(referenciaAgora);
         salvar();
         return resultado;
+    }
+
+    /**
+     * Detecta lacunas (gaps) históricas de telemetria dentro da série cronológica >= limiteDowntime,
+     * registrando POSSIVEL_DOWNTIME já encerrado sem disparar notificações de abertura retroativas.
+     */
+    private void detectarDowntimesHistoricos(MaquinaDto maquina, JsonNode gold,
+                                             GoldReader goldReader, int limiteDowntime) {
+        List<LocalDateTime> timestamps = goldReader.timestampsSerie(gold);
+        if (timestamps.size() < 2) {
+            return;
+        }
+        for (int i = 1; i < timestamps.size(); i++) {
+            LocalDateTime anterior = timestamps.get(i - 1);
+            LocalDateTime atual = timestamps.get(i);
+            long gapMin = Duration.between(anterior, atual).toMinutes();
+            if (gapMin >= limiteDowntime) {
+                LocalDateTime inicioDt = anterior.plusMinutes(limiteDowntime);
+                if (!atual.isAfter(inicioDt)) {
+                    continue;
+                }
+                String inicio = inicioDt.format(TS);
+                if (buscarAlerta(maquina, COMPONENTE_DOWNTIME, Nivel.POSSIVEL_DOWNTIME, inicio) != null) {
+                    continue;
+                }
+                AlertaItemDto item = new AlertaItemDto();
+                item.setTipoAlerta(Nivel.POSSIVEL_DOWNTIME.name());
+                item.setUnidadeGravada(UNIDADE_DOWNTIME);
+                item.setComponenteEmAlerta(COMPONENTE_DOWNTIME);
+                item.setDataInicioAlerta(inicio);
+                item.setDataFimAlerta(atual.format(TS));
+                maquina.getAlertas().add(item);
+            }
+        }
     }
 
     /**

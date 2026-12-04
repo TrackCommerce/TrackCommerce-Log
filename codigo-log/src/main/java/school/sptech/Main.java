@@ -50,6 +50,7 @@ public class Main {
     public static void main(String[] args) {
         Config config = Config.carregar();
         Boolean modoLocal = false;
+        Boolean modoHistorico = false;
         Boolean goldDirInformado = false;
         Boolean silverDirInformado = false;
         Boolean alertasDirInformado = false;
@@ -62,6 +63,8 @@ public class Main {
             } else if (arg.equals("--local")) {
                 modoLocal = true;
                 config.setModoOffline(true);
+            } else if (arg.equals("--historico") || arg.equals("--backfill")) {
+                modoHistorico = true;
             } else if (arg.equals("--help") || arg.equals("-h")) {
                 imprimirAjuda();
                 return;
@@ -114,7 +117,7 @@ public class Main {
                     + " | Alertas: " + config.getAlertasDirLocal() + "/<empresa>/alertas.json");
         }
 
-        executarCiclo(config);
+        executarCiclo(config, modoHistorico);
     }
 
     private static void aplicarDowntimeMinutos(Config config, String texto) {
@@ -149,6 +152,7 @@ public class Main {
         System.out.println("Uso: java -jar track-alertas.jar [opções]");
         System.out.println("  --offline                  Desativa Banco, S3 e Jira");
         System.out.println("  --local                    Ativa modo teste local (equivalente a --offline com resolução local de pastas)");
+        System.out.println("  --historico, --backfill    Processa todo o histórico Gold disponível (alertas e lacunas antigas)");
         System.out.println("  --gold-dir=<pasta>         Define a pasta local de leitura do Gold");
         System.out.println("  --silver-dir=<pasta>       Define a pasta local de leitura do Silver");
         System.out.println("  --alertas-dir=<pasta>      Define a pasta base local para gravar <empresa>/alertas.json");
@@ -157,7 +161,11 @@ public class Main {
 
     /** Ciclos: carregam as regras, atualizam o alertas.json por empresa e notificam. */
     static void executarCiclo(Config config) {
-        System.out.println("Iniciando ciclo de alertas");
+        executarCiclo(config, false);
+    }
+
+    static void executarCiclo(Config config, boolean modoHistorico) {
+        System.out.println("Iniciando ciclo de alertas" + (modoHistorico ? " (modo histórico completo)" : ""));
 
         try {
             GoldReader goldReader = new GoldReader(config);
@@ -206,7 +214,7 @@ public class Main {
                     System.out.println("[" + pastaEmpresa + "] alertas.json não existe: lendo todo o histórico disponível");
                 }
 
-                Resultado resultado = store.atualizar(regrasEmpresa, goldReader, config.getTelemetriaMaxMinutos());
+                Resultado resultado = store.atualizar(regrasEmpresa, goldReader, config.getTelemetriaMaxMinutos(), null, modoHistorico);
                 System.out.println("[" + pastaEmpresa + "] " + resultado.getAbertos().size() + " alerta(s) aberto(s) e "
                         + resultado.getEncerrados().size() + " encerrado(s) -> " + store.getArquivo());
 

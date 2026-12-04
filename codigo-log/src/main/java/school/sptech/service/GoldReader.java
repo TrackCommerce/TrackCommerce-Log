@@ -17,6 +17,9 @@ import java.util.Map;
 import software.amazon.awssdk.core.exception.SdkException;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.model.GetObjectRequest;
+import software.amazon.awssdk.services.s3.model.ListObjectsV2Request;
+import software.amazon.awssdk.services.s3.model.ListObjectsV2Response;
+import software.amazon.awssdk.services.s3.model.S3Object;
 
 // java.io / java.nio.file: File lista pastas/arquivos locais; Files/Path leem o conteúdo; IOException é a exceção de I/O.
 import java.io.File;
@@ -31,8 +34,11 @@ import java.time.format.DateTimeParseException;
 
 // java.util: ArrayList/List/LinkedHashMap guardam coleções de objetos em memória.
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.TreeSet;
+import java.util.stream.Stream;
 
 // Projeto: cliente S3, configuração, modelos e utilitário.
 import school.sptech.cliente.S3Provider;
@@ -137,6 +143,10 @@ public class GoldReader {
      * Não faz fallback em erros de autenticação/permissão do S3, evitando analisar dados desatualizados.
      */
     public JsonNode ler(String empresaId, String identificador) throws IOException {
+        return ler(empresaId, identificador, false);
+    }
+
+    public JsonNode ler(String empresaId, String identificador, boolean incluirHistoricoCompleto) throws IOException {
         String pasta = nomeSeguro(empresaId);
         String idNorm = nomeSeguro(normalizar(identificador));
         String base = idNorm + "_sistema";
@@ -152,7 +162,7 @@ public class GoldReader {
                 : prefixoSilver + "/" + pasta + "/" + base + ".csv";
 
         if (s3Client != null) {
-            JsonNode goldNovo = lerGoldEstruturadoS3(pasta, idNorm, prefixoGold);
+            JsonNode goldNovo = lerGoldEstruturadoS3(pasta, idNorm, prefixoGold, incluirHistoricoCompleto);
             if (goldNovo != null) {
                 return goldNovo;
             }
@@ -176,7 +186,7 @@ public class GoldReader {
             throw new IOException("Nenhum JSON Gold ou CSV Silver no S3 para " + pasta + "/" + idNorm);
         }
 
-        JsonNode goldNovoLocal = lerGoldEstruturadoLocal(pasta, idNorm);
+        JsonNode goldNovoLocal = lerGoldEstruturadoLocal(pasta, idNorm, incluirHistoricoCompleto);
         if (goldNovoLocal != null) {
             return goldNovoLocal;
         }
@@ -209,7 +219,8 @@ public class GoldReader {
      *   <empresa>/<id>/atual.json -> resolve data_referencia -> <empresa>/<id>/historico/<YYYY-MM-DD>.json
      * (tenta na raiz do bucket e também sob GOLD_PREFIX, com fallback para dashboard.json / atual.json).
      */
-    private JsonNode lerGoldEstruturadoS3(String pasta, String idNorm, String prefixoGold) throws IOException {
+    private JsonNode lerGoldEstruturadoS3(String pasta, String idNorm, String prefixoGold,
+                                          boolean incluirHistoricoCompleto) throws IOException {
         List<String> bases = new ArrayList<>();
         bases.add(pasta + "/" + idNorm);
         if (!prefixoGold.isEmpty()) {
@@ -220,6 +231,24 @@ public class GoldReader {
             String chaveAtual = baseDir + "/atual.json";
             byte[] bytesAtual = baixarSeExistir(chaveAtual);
             JsonNode atualNode = bytesAtual != null ? objectMapper.readTree(bytesAtual) : null;
+
+            if (incluirHistoricoCompleto) {
+                List<String> chavesHist = listarChavesHistoricoS3(baseDir + "/historico/");
+                if (!chavesHist.isEmpty()) {
+                    List<JsonNode> docsHist = new ArrayList<>();
+                    for (String chaveHist : chavesHist) {
+                        byte[] bytesHist = baixarSeExistir(chaveHist);
+                        if (bytesHist != null) {
+                            docsHist.add(objectMapper.readTree(bytesHist));
+                        }
+                    }
+                    if (!docsHist.isEmpty()) {
+                        System.out.println("[METRICAS] JSON Gold (historico completo: "
+                                + docsHist.size() + " arquivo(s) em " + baseDir + "/historico/)");
+                        return mesclarHistoricosGold(atualNode, docsHist);
+                    }
+                }
+            }
 
             String dataRef = extrairDataReferencia(atualNode);
             if (!Formatador.textoVazio(dataRef)) {
@@ -247,7 +276,7 @@ public class GoldReader {
     }
 
     /** Lê o formato estruturado do ETL novo na pasta local (<goldDirLocal>/<empresa>/<id>/...). */
-    private JsonNode lerGoldEstruturadoLocal(String pasta, String idNorm) throws IOException {
+    private JsonNode lerGoldEstruturadoLocal(String pasta, String idNorm, boolean incluirHistoricoCompleto) throws IOException {
         Path pastaInst = Path.of(config.getGoldDirLocal(), pasta, idNorm);
         if (!Files.isDirectory(pastaInst)) {
             return null;
@@ -256,6 +285,27 @@ public class GoldReader {
         JsonNode atualNode = Files.isRegularFile(arqAtual)
                 ? objectMapper.readTree(Files.readAllBytes(arqAtual))
                 : null;
+
+        if (incluirHistoricoCompleto) {
+            Path pastaHist = pastaInst.resolve("historico");
+            if (Files.isDirectory(pastaHist)) {
+                List<Path> arquivosHist = new ArrayList<>();
+                try (Stream<Path> stream = Files.list(pastaHist)) {
+                    stream.filter(p -> Files.isRegularFile(p) && p.getFileName().toString().endsWith(".json"))
+                            .sorted()
+                            .forEach(arquivosHist::add);
+                }
+                if (!arquivosHist.isEmpty()) {
+                    List<JsonNode> docsHist = new ArrayList<>();
+                    for (Path arqHist : arquivosHist) {
+                        docsHist.add(objectMapper.readTree(Files.readAllBytes(arqHist)));
+                    }
+                    System.out.println("[METRICAS] JSON local (historico completo: "
+                            + docsHist.size() + " arquivo(s) em " + pastaHist + ")");
+                    return mesclarHistoricosGold(atualNode, docsHist);
+                }
+            }
+        }
 
         String dataRef = extrairDataReferencia(atualNode);
         if (!Formatador.textoVazio(dataRef)) {
@@ -277,6 +327,63 @@ public class GoldReader {
             return garantirHistoricoNoGold(atualNode);
         }
         return null;
+    }
+
+    private List<String> listarChavesHistoricoS3(String prefixoHistorico) throws IOException {
+        List<String> chaves = new ArrayList<>();
+        try {
+            String token = null;
+            do {
+                ListObjectsV2Request.Builder req = ListObjectsV2Request.builder()
+                        .bucket(config.getAwsBucket())
+                        .prefix(prefixoHistorico);
+                if (token != null) {
+                    req.continuationToken(token);
+                }
+                ListObjectsV2Response resp = s3Client.listObjectsV2(req.build());
+                for (S3Object obj : resp.contents()) {
+                    String k = obj.key();
+                    if (k != null && k.endsWith(".json")) {
+                        chaves.add(k);
+                    }
+                }
+                token = Boolean.TRUE.equals(resp.isTruncated()) ? resp.nextContinuationToken() : null;
+            } while (token != null);
+        } catch (SdkException e) {
+            throw new IOException("Falha S3 ao listar " + prefixoHistorico + ": " + e.getMessage(), e);
+        }
+        Collections.sort(chaves);
+        return chaves;
+    }
+
+    private JsonNode mesclarHistoricosGold(JsonNode atualNode, List<JsonNode> docsHist) {
+        JsonNode baseNode = atualNode != null ? atualNode : docsHist.get(docsHist.size() - 1);
+        ObjectNode combinado = baseNode instanceof ObjectNode
+                ? ((ObjectNode) baseNode).deepCopy()
+                : objectMapper.createObjectNode();
+
+        String[] secoes = {"cpu", "ram", "swap", "disco", "rede"};
+        for (String secao : secoes) {
+            ObjectNode secObj = objectMapper.createObjectNode();
+            ArrayNode arr = secObj.putArray("historico");
+            for (JsonNode doc : docsHist) {
+                JsonNode histNode = doc.path(secao).path("historico");
+                if (histNode.isArray()) {
+                    for (JsonNode ponto : histNode) {
+                        arr.add(ponto.deepCopy());
+                    }
+                }
+            }
+            combinado.set(secao, secObj);
+        }
+
+        if (combinado.path("maquina").isMissingNode() || combinado.path("maquina").isNull()) {
+            JsonNode ultimaMaq = docsHist.get(docsHist.size() - 1).path("maquina");
+            if (!ultimaMaq.isMissingNode()) {
+                combinado.set("maquina", ultimaMaq.deepCopy());
+            }
+        }
+        return combinado;
     }
 
     private String extrairDataReferencia(JsonNode node) {
@@ -510,6 +617,35 @@ public class GoldReader {
 
         ordenar(pontos);
         return pontos;
+    }
+
+    /** Retorna os timestamps únicos e ordenados da série histórica (para detecção de lacunas de downtime). */
+    public List<LocalDateTime> timestampsSerie(JsonNode gold) {
+        if (gold == null) {
+            return List.of();
+        }
+        TreeSet<LocalDateTime> unicos = new TreeSet<>();
+        for (String secao : new String[]{"cpu", "ram", "disco", "rede", "swap"}) {
+            JsonNode hist = gold.path(secao).path("historico");
+            if (!hist.isArray() || hist.isEmpty()) {
+                continue;
+            }
+            for (JsonNode registro : hist) {
+                String tsTexto = textoOuNulo(registro.path("timestamp"));
+                if (Formatador.textoVazio(tsTexto)) {
+                    continue;
+                }
+                try {
+                    unicos.add(LocalDateTime.parse(tsTexto.trim(), FORMATO));
+                } catch (DateTimeParseException ignored) {
+                    // Ignora ponto com timestamp inválido
+                }
+            }
+            if (!unicos.isEmpty()) {
+                break;
+            }
+        }
+        return new ArrayList<>(unicos);
     }
 
     /** Ordena os pontos do mais antigo para o mais novo (insertion sort, estável, escrito com for/while). */
