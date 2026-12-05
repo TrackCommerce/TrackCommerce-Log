@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import school.sptech.relatorio.model.InstanciaInfo;
 import school.sptech.relatorio.model.ResumoRelatorio;
 
+import java.time.DayOfWeek;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -11,28 +12,33 @@ import java.time.OffsetDateTime;
 import java.time.YearMonth;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 /**
  * Consolida todas as métricas do mês fechado para TODOS os servidores de uma empresa:
- *  - Farol geral da frota + distribuição de servidores + 5 mini-faróis (CPU, RAM, Disco, Rede, Downtime)
- *  - Downtime acumulado via POSSIVEL_DOWNTIME (alertas.json) sem contaminar CPU
- *  - Ranking Top 5 instâncias com mais alertas totalizados
- *  - Relação Downtime x Perdas Financeiras em US$ alinhada às fórmulas de TrackCommerce-Captura/pricing.py
- *  - 2 Waffles 10x10 (100 quadrados exatos via Método dos Maiores Restos)
- *  - Síntese executiva (Gestor) + Anexo operacional de incidentes
+ * - Farol geral da frota + distribuição de servidores + 5 mini-faróis (CPU, RAM, Disco, Rede, Downtime)
+ * - Downtime acumulado via POSSIVEL_DOWNTIME (alertas.json) sem contaminar CPU
+ * - Ranking Top 5 instâncias com mais alertas totalizados
+ * - Relação Downtime x Perdas Financeiras em US$ alinhada às fórmulas de TrackCommerce-Captura/pricing.py
+ * - 2 Waffles 10x10 (100 quadrados exatos via Método dos Maiores Restos)
+ * - Análise de padrões mensais e previsibilidade (CPU noite/feriados, ESTABLISHED madrugada,
+ *   RAM/Swap em feriados, correlação Rede -> Downtime, projeção de Disco e prejuízo do próximo mês)
+ * - Síntese executiva (Gestor) + Anexo operacional de incidentes
  */
 public class CalculadoraMetricasService {
 
     private static final DateTimeFormatter FMT_DATA_BR = DateTimeFormatter.ofPattern("dd/MM/yyyy");
     private static final DateTimeFormatter FMT_DATA_HORA_BR = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm");
     private static final DateTimeFormatter FMT_DATA_HORA_SEG_BR = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm:ss");
+    private static final DateTimeFormatter FMT_PREVISAO_DISCO = DateTimeFormatter.ofPattern("dd-MM-yyyy HH-mm-ss");
     private static final DateTimeFormatter FMT_ISO_ESPACO = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
     private static final DateTimeFormatter FMT_ISO_ESPACO_MIN = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
 
@@ -41,11 +47,28 @@ public class CalculadoraMetricasService {
     private static final double FALLBACK_PER_VCPU_HOUR = 0.02;
     private static final double FALLBACK_PER_GB_RAM_HOUR = 0.005;
     private static final double FALLBACK_PER_GB_DISK_MONTH = 0.01;
+    private static final double LIMITE_ALERTA_DISCO_PCT = 85.0;
 
     private static final String[] MESES_PT = {
             "Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho",
             "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"
     };
+
+    private static final Set<String> FERIADOS_FIXOS = Set.of(
+            "01-01", // Ano Novo
+            "03-15", // Dia do Consumidor
+            "04-21", // Tiradentes
+            "05-01", // Dia do Trabalho
+            "06-12", // Dia dos Namorados
+            "09-07", // Independência
+            "10-12", // Dia das Crianças
+            "11-02", // Finados
+            "11-11", // 11.11
+            "11-15", // Proclamação da República
+            "11-20", // Consciência Negra
+            "12-12", // 12.12
+            "12-25"  // Natal
+    );
 
     private static final Pattern PAT_DOWNTIME = Pattern.compile("downtime|inst[aâ]ncia|indispon");
     private static final Pattern PAT_REDE = Pattern.compile("rede|lat[eê]ncia|conex|download|upload|globalping");
@@ -123,12 +146,56 @@ public class CalculadoraMetricasService {
         String tipoEc2;
     }
 
+    private static class PontoMetrica {
+        final LocalDateTime timestamp;
+        final double valor;
+
+        PontoMetrica(LocalDateTime timestamp, double valor) {
+            this.timestamp = timestamp;
+            this.valor = valor;
+        }
+    }
+
+    private static class MetricasHistoricoInstancia {
+        double somaEstMadrugada;
+        int qtdEstMadrugada;
+        double somaEstDia;
+        int qtdEstDia;
+
+        double somaRamFeriado;
+        int qtdRamFeriado;
+        double somaRamNormal;
+        int qtdRamNormal;
+
+        double somaSwapFeriado;
+        int qtdSwapFeriado;
+        double somaSwapNormal;
+        int qtdSwapNormal;
+
+        List<PontoMetrica> pontosDisco = new ArrayList<>();
+    }
+
+    /** Overload retrocompatível (sem históricos diários). */
     public ResumoRelatorio calcularEmpresaMesFechado(String idEmpresa,
                                                      String nomeEmpresa,
                                                      List<InstanciaInfo> instancias,
                                                      YearMonth mes,
                                                      JsonNode alertasJson,
                                                      Map<String, JsonNode> atualPorIdCanonico,
+                                                     JsonNode pricingJson,
+                                                     LocalDateTime emitidoEm) {
+        return calcularEmpresaMesFechado(
+                idEmpresa, nomeEmpresa, instancias, mes,
+                alertasJson, atualPorIdCanonico, Collections.emptyMap(), pricingJson, emitidoEm);
+    }
+
+    public ResumoRelatorio calcularEmpresaMesFechado(String idEmpresa,
+                                                     String nomeEmpresa,
+                                                     List<InstanciaInfo> instancias,
+                                                     YearMonth mes,
+                                                     JsonNode alertasJson,
+                                                     Map<String, JsonNode> atualPorIdCanonico,
+                                                     Map<String, Map<String, JsonNode>> historicosPorIdCanonico,
                                                      JsonNode pricingJson,
                                                      LocalDateTime emitidoEm) {
         LocalDateTime inicioJanela = mes.atDay(1).atStartOfDay();
@@ -148,6 +215,34 @@ public class CalculadoraMetricasService {
         List<IncidenteOrdenavel> todosIncidentes = new ArrayList<>();
         List<ResumoRelatorio.ServidorResumo> resumosServidores = new ArrayList<>();
         Map<String, Integer> contagemPorDia = new HashMap<>();
+
+        // Acumuladores globais para padrões e previsibilidade
+        int cpuNoiteGlobal = 0;
+        int cpuFeriadoGlobal = 0;
+        int cpuTotalGlobal = 0;
+        int ramFeriadoAlertasGlobal = 0;
+        int ramTotalAlertasGlobal = 0;
+        int alertasNoiteGlobal = 0;
+        int alertasFdsGlobal = 0;
+        int downtimesPosRedeGlobal = 0;
+
+        double somaEstMadrugadaGlobal = 0.0;
+        int qtdEstMadrugadaGlobal = 0;
+        double somaEstDiaGlobal = 0.0;
+        int qtdEstDiaGlobal = 0;
+
+        double somaRamFeriadoGlobal = 0.0;
+        int qtdRamFeriadoGlobal = 0;
+        double somaRamNormalGlobal = 0.0;
+        int qtdRamNormalGlobal = 0;
+
+        double somaSwapFeriadoGlobal = 0.0;
+        int qtdSwapFeriadoGlobal = 0;
+        double somaSwapNormalGlobal = 0.0;
+        int qtdSwapNormalGlobal = 0;
+
+        List<ResumoRelatorio.PrevisaoDisco> previsoesDisco = new ArrayList<>();
+        List<ResumoRelatorio.PadroesInstancia> padroesPorInstancia = new ArrayList<>();
 
         int alertasPrimeiraQuinzena = 0;
         int alertasSegundaQuinzena = 0;
@@ -182,11 +277,21 @@ public class CalculadoraMetricasService {
             String idNorm = inst.getIdentificadorCanonico();
             JsonNode alertasBrutos = encontrarAlertasDaMaquina(alertasJson, idNorm);
             JsonNode atualNode = atualPorIdCanonico != null ? atualPorIdCanonico.get(idNorm) : null;
+            Map<String, JsonNode> historicosMes = historicosPorIdCanonico != null
+                    ? historicosPorIdCanonico.get(idNorm)
+                    : null;
             PricingMesInstancia pricingInst = extrairPricingInstanciaMes(pricingJson, idNorm, mes);
 
             List<Intervalo> intervalosTodos = new ArrayList<>();
             List<Intervalo> intervalosCriticos = new ArrayList<>();
             List<Intervalo> intervalosDowntime = new ArrayList<>();
+            List<Intervalo> intervalosRede = new ArrayList<>();
+
+            Map<String, Integer> contagemCompSrv = new HashMap<>();
+            Map<String, Integer> contagemPeriodoSrv = new HashMap<>();
+            int srvAlertasNoite = 0;
+            int srvAlertasFds = 0;
+            int srvAlertasFeriados = 0;
 
             int srvTotal = 0;
             int srvCriticos = 0;
@@ -219,6 +324,37 @@ public class CalculadoraMetricasService {
                     boolean ehDowntime = "POSSIVEL_DOWNTIME".equals(tipoRaw) || "instancia".equalsIgnoreCase(compRaw);
                     String categoria = ehDowntime ? "downtime" : categorizarComponente(compRaw);
                     boolean ehCritico = ehDowntime || "CRITICO".equals(tipoRaw) || "CRÍTICO".equals(tipoRaw);
+
+                    // Classificação temporal para padrões mensais
+                    String faixaHoraria = classificarFaixaHoraria(dtInicio.getHour());
+                    boolean ehNoite = dtInicio.getHour() >= 18;
+                    boolean ehFds = ehFimDeSemana(dtInicio.toLocalDate());
+                    boolean ehFeriado = ehFeriadoOuPicoEcommerce(dtInicio.toLocalDate());
+
+                    contagemCompSrv.merge(categoria, 1, Integer::sum);
+                    contagemPeriodoSrv.merge(faixaHoraria, 1, Integer::sum);
+                    if (ehNoite) {
+                        srvAlertasNoite++;
+                        alertasNoiteGlobal++;
+                    }
+                    if (ehFds) {
+                        srvAlertasFds++;
+                        alertasFdsGlobal++;
+                    }
+                    if (ehFeriado) {
+                        srvAlertasFeriados++;
+                    }
+
+                    if ("cpu".equals(categoria)) {
+                        cpuTotalGlobal++;
+                        if (ehNoite) cpuNoiteGlobal++;
+                        if (ehFeriado) cpuFeriadoGlobal++;
+                    } else if ("ram".equals(categoria)) {
+                        ramTotalAlertasGlobal++;
+                        if (ehFeriado) ramFeriadoAlertasGlobal++;
+                    } else if ("rede".equals(categoria)) {
+                        intervalosRede.add(new Intervalo(inicioRecorte, fimRecorte));
+                    }
 
                     srvTotal++;
                     if (ehCritico) srvCriticos++;
@@ -282,6 +418,48 @@ public class CalculadoraMetricasService {
                     todosIncidentes.add(ord);
                 }
             }
+
+            // Correlação Rede -> Downtime nesta instância (alerta de rede nos 30 min anteriores à queda)
+            int srvDowntimesPosRede = contarDowntimesPrecedidosPorRede(intervalosDowntime, intervalosRede);
+            downtimesPosRedeGlobal += srvDowntimesPosRede;
+
+            // Análise dos históricos diários (ESTABLISHED madrugada, RAM/Swap feriados, projeção de Disco)
+            MetricasHistoricoInstancia histMet = analisarHistoricosMesInstancia(historicosMes);
+            somaEstMadrugadaGlobal += histMet.somaEstMadrugada;
+            qtdEstMadrugadaGlobal += histMet.qtdEstMadrugada;
+            somaEstDiaGlobal += histMet.somaEstDia;
+            qtdEstDiaGlobal += histMet.qtdEstDia;
+            somaRamFeriadoGlobal += histMet.somaRamFeriado;
+            qtdRamFeriadoGlobal += histMet.qtdRamFeriado;
+            somaRamNormalGlobal += histMet.somaRamNormal;
+            qtdRamNormalGlobal += histMet.qtdRamNormal;
+            somaSwapFeriadoGlobal += histMet.somaSwapFeriado;
+            qtdSwapFeriadoGlobal += histMet.qtdSwapFeriado;
+            somaSwapNormalGlobal += histMet.somaSwapNormal;
+            qtdSwapNormalGlobal += histMet.qtdSwapNormal;
+
+            ResumoRelatorio.PrevisaoDisco prevDisco = calcularPrevisaoDisco(inst, histMet.pontosDisco);
+            if (prevDisco != null) {
+                previsoesDisco.add(prevDisco);
+            }
+
+            ResumoRelatorio.PadroesInstancia pi = new ResumoRelatorio.PadroesInstancia();
+            pi.servidor = inst.getNome();
+            pi.identificador = inst.getIdentificador();
+            pi.alertaMaisComum = nomeCategoriaMaisComum(contagemCompSrv);
+            pi.periodoMaisComum = chaveMaisComum(contagemPeriodoSrv, "Sem ocorrências");
+            pi.alertasNoite = srvAlertasNoite;
+            pi.alertasFds = srvAlertasFds;
+            pi.alertasFeriados = srvAlertasFeriados;
+            pi.downtimesPosRede = srvDowntimesPosRede;
+            pi.mediaEstablishedMadrugada = histMet.qtdEstMadrugada > 0
+                    ? arredondar1(histMet.somaEstMadrugada / histMet.qtdEstMadrugada) : 0.0;
+            pi.mediaEstablishedDia = histMet.qtdEstDia > 0
+                    ? arredondar1(histMet.somaEstDia / histMet.qtdEstDia) : 0.0;
+            pi.reducaoEstablishedMadrugadaPct = (pi.mediaEstablishedDia > 0 && histMet.qtdEstMadrugada > 0)
+                    ? arredondar1(Math.max(0.0, ((pi.mediaEstablishedDia - pi.mediaEstablishedMadrugada) / pi.mediaEstablishedDia) * 100.0))
+                    : 0.0;
+            padroesPorInstancia.add(pi);
 
             // Tempo operacional desta instância no mês (união de intervalos)
             double srvMinDowntimeAlertas = Math.min(totalMinutosMesPorServidor, somarMinutosUniao(intervalosDowntime));
@@ -497,6 +675,20 @@ public class CalculadoraMetricasService {
             fin.baseCalculoTexto = "Base estimada a partir das especificações dos servidores (vCPU, RAM e disco), tempo indisponível registrado, conexões ativas e valor configurado por conexão.";
         }
 
+        // Previsão financeira do próximo mês + consolidação dos padrões de previsibilidade
+        ResumoRelatorio.PrevisaoFinanceiraProximoMes prevFin = calcularPrevisaoFinanceiraProximoMes(
+                resumosServidores, fin, totalQuedasDowntimeGlobal, tendenciaDirecao);
+
+        List<ResumoRelatorio.PadraoPrevisibilidade> padroesPrevisibilidade = montarPadroesPrevisibilidade(
+                cpuTotalGlobal, cpuNoiteGlobal, cpuFeriadoGlobal,
+                alertasNoiteGlobal, alertasFdsGlobal, totalAlertas,
+                somaEstMadrugadaGlobal, qtdEstMadrugadaGlobal, somaEstDiaGlobal, qtdEstDiaGlobal,
+                somaRamFeriadoGlobal, qtdRamFeriadoGlobal, somaRamNormalGlobal, qtdRamNormalGlobal,
+                somaSwapFeriadoGlobal, qtdSwapFeriadoGlobal, somaSwapNormalGlobal, qtdSwapNormalGlobal,
+                ramFeriadoAlertasGlobal, ramTotalAlertasGlobal,
+                downtimesPosRedeGlobal, totalQuedasDowntimeGlobal,
+                previsoesDisco, prevFin);
+
         // Síntese executiva focada no Gestor (Geraldo)
         List<String> destaques = new ArrayList<>();
         List<String> recomendacoes = new ArrayList<>();
@@ -552,6 +744,11 @@ public class CalculadoraMetricasService {
         r.destaques = destaques;
         r.recomendacoes = recomendacoes;
 
+        r.padroesPrevisibilidade = padroesPrevisibilidade;
+        r.previsoesDisco = previsoesDisco;
+        r.previsaoFinanceiraProximoMes = prevFin;
+        r.padroesPorInstancia = padroesPorInstancia;
+
         List<ResumoRelatorio.IncidenteResumo> incidentesLimitados = new ArrayList<>();
         int limInc = Math.min(40, todosIncidentes.size());
         for (int i = 0; i < limInc; i++) {
@@ -561,12 +758,380 @@ public class CalculadoraMetricasService {
         return r;
     }
 
+    // ======================================================================================
+    // ANÁLISE DE PADRÕES MENSAIS E PREVISIBILIDADE
+    // ======================================================================================
+
+    private MetricasHistoricoInstancia analisarHistoricosMesInstancia(Map<String, JsonNode> historicosMes) {
+        MetricasHistoricoInstancia acc = new MetricasHistoricoInstancia();
+        if (historicosMes == null || historicosMes.isEmpty()) {
+            return acc;
+        }
+
+        for (JsonNode doc : historicosMes.values()) {
+            if (doc == null) continue;
+
+            // 1. Rede -> ESTABLISHED na madrugada (00h-05h59) vs. restante do dia
+            JsonNode redeHist = doc.path("rede").path("historico");
+            if (redeHist.isArray()) {
+                for (JsonNode item : redeHist) {
+                    LocalDateTime ts = parseDataAlerta(texto(item, "timestamp"));
+                    if (ts == null) continue;
+                    double est = primeiroNumero(item, "rede_established", "established");
+                    if (est <= 0) continue;
+                    if (ts.getHour() < 6) {
+                        acc.somaEstMadrugada += est;
+                        acc.qtdEstMadrugada++;
+                    } else {
+                        acc.somaEstDia += est;
+                        acc.qtdEstDia++;
+                    }
+                }
+            }
+
+            // 2. RAM e Swap em feriados vs. dias normais
+            JsonNode ramHist = doc.path("ram").path("historico");
+            if (ramHist.isArray()) {
+                for (JsonNode item : ramHist) {
+                    LocalDateTime ts = parseDataAlerta(texto(item, "timestamp"));
+                    if (ts == null) continue;
+                    boolean feriado = ehFeriadoOuPicoEcommerce(ts.toLocalDate());
+                    double ramPct = primeiroNumero(item, "ram_percent", "uso_pct");
+                    double swapPct = primeiroNumero(item, "swap_percent", "swap_uso_pct");
+                    if (ramPct > 0) {
+                        if (feriado) {
+                            acc.somaRamFeriado += ramPct;
+                            acc.qtdRamFeriado++;
+                        } else {
+                            acc.somaRamNormal += ramPct;
+                            acc.qtdRamNormal++;
+                        }
+                    }
+                    if (swapPct >= 0 && (item.has("swap_percent") || item.has("swap_uso_pct"))) {
+                        if (feriado) {
+                            acc.somaSwapFeriado += swapPct;
+                            acc.qtdSwapFeriado++;
+                        } else {
+                            acc.somaSwapNormal += swapPct;
+                            acc.qtdSwapNormal++;
+                        }
+                    }
+                }
+            }
+
+            // 3. Disco -> série temporal para taxa de crescimento semanal
+            JsonNode discoHist = doc.path("disco").path("historico");
+            if (discoHist.isArray()) {
+                for (JsonNode item : discoHist) {
+                    LocalDateTime ts = parseDataAlerta(texto(item, "timestamp"));
+                    if (ts == null) continue;
+                    double discoPct = primeiroNumero(item, "disco_percent", "disk_root_percent");
+                    if (discoPct <= 0) {
+                        discoPct = primeiroNumero(item, "uso_pct", "percent");
+                    }
+                    if (discoPct > 0) {
+                        acc.pontosDisco.add(new PontoMetrica(ts, discoPct));
+                    }
+                }
+            }
+        }
+        return acc;
+    }
+
+    private ResumoRelatorio.PrevisaoDisco calcularPrevisaoDisco(InstanciaInfo inst, List<PontoMetrica> pontos) {
+        if (pontos == null || pontos.size() < 2) {
+            return null;
+        }
+        pontos.sort(Comparator.comparing(p -> p.timestamp));
+        PontoMetrica primeiro = pontos.get(0);
+        PontoMetrica ultimo = pontos.get(pontos.size() - 1);
+
+        double horasDecorridas = Duration.between(primeiro.timestamp, ultimo.timestamp).toSeconds() / 3600.0;
+        if (horasDecorridas < 24.0) {
+            return null;
+        }
+
+        double deltaPct = ultimo.valor - primeiro.valor;
+        double taxaPorSemana = (deltaPct / horasDecorridas) * 168.0; // 7 dias = 168h
+        if (taxaPorSemana <= 0.1 || ultimo.valor >= LIMITE_ALERTA_DISCO_PCT) {
+            return null;
+        }
+
+        double faltantePct = LIMITE_ALERTA_DISCO_PCT - ultimo.valor;
+        double horasAteLimite = (faltantePct / taxaPorSemana) * 168.0;
+        // Limita projeção a 365 dias para evitar datas irreais
+        if (horasAteLimite > 24.0 * 365.0) {
+            return null;
+        }
+
+        LocalDateTime dataPrevista = ultimo.timestamp.plusSeconds(Math.round(horasAteLimite * 3600.0));
+        ResumoRelatorio.PrevisaoDisco prev = new ResumoRelatorio.PrevisaoDisco();
+        prev.servidor = inst.getNome();
+        prev.identificador = inst.getIdentificador();
+        prev.usoAtualPct = arredondar1(ultimo.valor);
+        prev.taxaCrescimentoSemanalPct = arredondar2(taxaPorSemana);
+        prev.limiteAlertaPct = LIMITE_ALERTA_DISCO_PCT;
+        prev.dataPrevistaAlerta = dataPrevista.format(FMT_PREVISAO_DISCO);
+        prev.mensagem = "Possível alerta de DISCO em " + prev.dataPrevistaAlerta
+                + " na instância " + inst.getNome()
+                + " caso mantenha aumento de " + fmt1(prev.taxaCrescimentoSemanalPct)
+                + "% ao longo da semana (uso atual: " + fmt1(prev.usoAtualPct) + "%).";
+        return prev;
+    }
+
+    private ResumoRelatorio.PrevisaoFinanceiraProximoMes calcularPrevisaoFinanceiraProximoMes(
+            List<ResumoRelatorio.ServidorResumo> servidores,
+            ResumoRelatorio.FinanceiroEmpresa fin,
+            int totalQuedasDowntime,
+            String tendenciaDirecao) {
+        ResumoRelatorio.PrevisaoFinanceiraProximoMes prev = new ResumoRelatorio.PrevisaoFinanceiraProximoMes();
+        if (servidores == null || servidores.isEmpty()) {
+            prev.possuiPrevisao = false;
+            return prev;
+        }
+
+        double fatorTendencia = "piora".equals(tendenciaDirecao) ? 1.15
+                : ("melhora".equals(tendenciaDirecao) ? 0.90 : 1.0);
+
+        double acrescimoInstancias = 0.0;
+        int qtdImpactadas = 0;
+        String principal = null;
+        double maiorCustoImpactado = -1.0;
+
+        for (ResumoRelatorio.ServidorResumo s : servidores) {
+            if ("vermelho".equals(s.farolCor) || "amarelo".equals(s.farolCor)) {
+                double fatorUpgrade = "vermelho".equals(s.farolCor) ? 0.25 : 0.12;
+                double delta = s.custoMensalUsd * fatorUpgrade;
+                if (delta > 0) {
+                    acrescimoInstancias += delta;
+                    qtdImpactadas++;
+                    if (delta > maiorCustoImpactado) {
+                        maiorCustoImpactado = delta;
+                        principal = s.nome;
+                    }
+                }
+            }
+        }
+
+        double custoDowntimePrevisto = (fin != null ? fin.impactoTotalUsd : 0.0) * fatorTendencia;
+        int downtimesPrevistos = (int) Math.round(totalQuedasDowntime * fatorTendencia);
+        double totalPrevisto = acrescimoInstancias + custoDowntimePrevisto;
+
+        prev.possuiPrevisao = totalPrevisto > 0.0;
+        prev.acrescimoInstanciasUsd = arredondar2(acrescimoInstancias);
+        prev.qtdInstanciasImpactadas = qtdImpactadas;
+        prev.instanciaPrincipal = principal != null ? principal : servidores.get(0).nome;
+        prev.custoDowntimePrevistoUsd = arredondar2(custoDowntimePrevisto);
+        prev.downtimesPrevistos = downtimesPrevistos;
+        prev.prejuizoTotalPrevistoUsd = arredondar2(totalPrevisto);
+
+        if (prev.possuiPrevisao) {
+            prev.mensagem = "Possível prejuízo de US$ " + fmt2(prev.prejuizoTotalPrevistoUsd)
+                    + " no próximo mês: +US$ " + fmt2(prev.acrescimoInstanciasUsd)
+                    + " no custo estimado de " + Math.max(1, prev.qtdInstanciasImpactadas)
+                    + " instância(s) (destaque: " + prev.instanciaPrincipal + ")"
+                    + " e +US$ " + fmt2(prev.custoDowntimePrevistoUsd)
+                    + " por downtimes previstos ao longo do mês (" + prev.downtimesPrevistos + " queda(s) estimada(s)).";
+        }
+        return prev;
+    }
+
+    private List<ResumoRelatorio.PadraoPrevisibilidade> montarPadroesPrevisibilidade(
+            int cpuTotal, int cpuNoite, int cpuFeriado,
+            int alertasNoite, int alertasFds, int totalAlertas,
+            double somaEstMadrugada, int qtdEstMadrugada, double somaEstDia, int qtdEstDia,
+            double somaRamFeriado, int qtdRamFeriado, double somaRamNormal, int qtdRamNormal,
+            double somaSwapFeriado, int qtdSwapFeriado, double somaSwapNormal, int qtdSwapNormal,
+            int ramFeriadoAlertas, int ramTotalAlertas,
+            int downtimesPosRede, int totalQuedasDowntime,
+            List<ResumoRelatorio.PrevisaoDisco> previsoesDisco,
+            ResumoRelatorio.PrevisaoFinanceiraProximoMes prevFin) {
+        List<ResumoRelatorio.PadraoPrevisibilidade> lista = new ArrayList<>();
+
+        // 1. CPU à noite e feriados
+        if (cpuTotal > 0 && (cpuNoite > 0 || cpuFeriado > 0)) {
+            double pctNoite = arredondar1((cpuNoite * 100.0) / cpuTotal);
+            ResumoRelatorio.PadraoPrevisibilidade p = new ResumoRelatorio.PadraoPrevisibilidade();
+            p.categoria = "CPU";
+            p.titulo = "Aumento de CPU no período da noite e em feriados";
+            p.periodoCritico = "Noite (20h–22h) e Feriados";
+            p.instanciaAlvo = "Frota geral";
+            p.severidade = pctNoite >= 50.0 ? "vermelho" : "amarelo";
+            p.descricao = fmt1(pctNoite) + "% dos alertas de CPU ocorreram no período noturno ("
+                    + cpuNoite + " de " + cpuTotal + "), com " + cpuFeriado
+                    + " ocorrência(s) em feriados/datas comerciais.";
+            lista.add(p);
+        }
+
+        // 2. Concentração noturna e finais de semana (visão geral)
+        if (totalAlertas > 0 && (alertasNoite > 0 || alertasFds > 0)) {
+            double pctNoite = arredondar1((alertasNoite * 100.0) / totalAlertas);
+            double pctFds = arredondar1((alertasFds * 100.0) / totalAlertas);
+            ResumoRelatorio.PadraoPrevisibilidade p = new ResumoRelatorio.PadraoPrevisibilidade();
+            p.categoria = "SAZONALIDADE";
+            p.titulo = "Concentração de alertas à noite e nos finais de semana";
+            p.periodoCritico = "20h–22h e Sáb/Dom";
+            p.instanciaAlvo = "Frota geral";
+            p.severidade = (pctNoite >= 45.0 || pctFds >= 35.0) ? "amarelo" : "verde";
+            p.descricao = fmt1(pctNoite) + "% dos alertas do mês ocorreram no período noturno e "
+                    + fmt1(pctFds) + "% em finais de semana, refletindo o comportamento de pico do e-commerce.";
+            lista.add(p);
+        }
+
+        // 3. Diminuição de ESTABLISHED na madrugada
+        if (qtdEstMadrugada > 0 && qtdEstDia > 0) {
+            double mediaMad = somaEstMadrugada / qtdEstMadrugada;
+            double mediaDia = somaEstDia / qtdEstDia;
+            if (mediaDia > 0 && mediaMad < mediaDia) {
+                double quedaPct = arredondar1(((mediaDia - mediaMad) / mediaDia) * 100.0);
+                ResumoRelatorio.PadraoPrevisibilidade p = new ResumoRelatorio.PadraoPrevisibilidade();
+                p.categoria = "REDE";
+                p.titulo = "Diminuição de requisições ESTABLISHED na madrugada";
+                p.periodoCritico = "Madrugada (00h–06h)";
+                p.instanciaAlvo = "Frota geral";
+                p.severidade = "verde";
+                p.descricao = "Queda média de " + fmt1(quedaPct) + "% nas conexões ESTABLISHED na madrugada ("
+                        + fmt1(mediaMad) + " conexões vs. " + fmt1(mediaDia)
+                        + " no restante do dia) — janela ideal para rotinas de manutenção e backups.";
+                lista.add(p);
+            }
+        }
+
+        // 4. Maior uso de RAM e SWAP em dias de feriados
+        if ((qtdRamFeriado > 0 && qtdRamNormal > 0) || ramFeriadoAlertas > 0) {
+            double ramFer = qtdRamFeriado > 0 ? arredondar1(somaRamFeriado / qtdRamFeriado) : 0.0;
+            double ramNorm = qtdRamNormal > 0 ? arredondar1(somaRamNormal / qtdRamNormal) : 0.0;
+            double swapFer = qtdSwapFeriado > 0 ? arredondar1(somaSwapFeriado / qtdSwapFeriado) : 0.0;
+            double swapNorm = qtdSwapNormal > 0 ? arredondar1(somaSwapNormal / qtdSwapNormal) : 0.0;
+
+            if (ramFer > ramNorm || swapFer > swapNorm || ramFeriadoAlertas > 0) {
+                ResumoRelatorio.PadraoPrevisibilidade p = new ResumoRelatorio.PadraoPrevisibilidade();
+                p.categoria = "RAM/SWAP";
+                p.titulo = "Maior uso de RAM e SWAP em dias de feriados";
+                p.periodoCritico = "Feriados e Datas Comerciais";
+                p.instanciaAlvo = "Frota geral";
+                p.severidade = (ramFer >= 75.0 || swapFer >= 25.0) ? "vermelho" : "amarelo";
+                if (qtdRamFeriado > 0 && qtdRamNormal > 0) {
+                    p.descricao = "Em feriados, a RAM média subiu para " + fmt1(ramFer) + "% (vs. " + fmt1(ramNorm)
+                            + "% em dias normais) e o SWAP atingiu " + fmt1(swapFer) + "% (vs. " + fmt1(swapNorm) + "%).";
+                } else {
+                    p.descricao = ramFeriadoAlertas + " de " + ramTotalAlertas
+                            + " alerta(s) de RAM/SWAP ocorreram em feriados e datas comerciais.";
+                }
+                lista.add(p);
+            }
+        }
+
+        // 5. Downtimes comuns após maior uso de REDE
+        if (totalQuedasDowntime > 0 && downtimesPosRede > 0) {
+            double pctCorrelacao = arredondar1((downtimesPosRede * 100.0) / totalQuedasDowntime);
+            ResumoRelatorio.PadraoPrevisibilidade p = new ResumoRelatorio.PadraoPrevisibilidade();
+            p.categoria = "DOWNTIME";
+            p.titulo = "Downtimes comuns após maior uso de REDE";
+            p.periodoCritico = "Pós-pico de tráfego";
+            p.instanciaAlvo = "Frota geral";
+            p.severidade = "vermelho";
+            p.descricao = downtimesPosRede + " de " + totalQuedasDowntime + " queda(s) ("
+                    + fmt1(pctCorrelacao) + "%) foram precedidas por alertas de REDE nos 30 minutos anteriores.";
+            lista.add(p);
+        }
+
+        // 6. Projeções de alerta de DISCO
+        if (previsoesDisco != null) {
+            for (ResumoRelatorio.PrevisaoDisco pd : previsoesDisco) {
+                ResumoRelatorio.PadraoPrevisibilidade p = new ResumoRelatorio.PadraoPrevisibilidade();
+                p.categoria = "DISCO";
+                p.titulo = "Possível alerta de DISCO em " + pd.dataPrevistaAlerta;
+                p.periodoCritico = "Tendência semanal (+" + fmt1(pd.taxaCrescimentoSemanalPct) + "%/sem)";
+                p.instanciaAlvo = pd.servidor;
+                p.severidade = pd.usoAtualPct >= 75.0 ? "vermelho" : "amarelo";
+                p.descricao = pd.mensagem;
+                lista.add(p);
+            }
+        }
+
+        // 7. Projeção de prejuízo financeiro no próximo mês
+        if (prevFin != null && prevFin.possuiPrevisao) {
+            ResumoRelatorio.PadraoPrevisibilidade p = new ResumoRelatorio.PadraoPrevisibilidade();
+            p.categoria = "FINANCEIRO";
+            p.titulo = "Previsão de prejuízo de US$ " + fmt2(prevFin.prejuizoTotalPrevistoUsd) + " no próximo mês";
+            p.periodoCritico = "Próximo mês";
+            p.instanciaAlvo = prevFin.instanciaPrincipal;
+            p.severidade = "vermelho";
+            p.descricao = prevFin.mensagem;
+            lista.add(p);
+        }
+
+        return lista;
+    }
+
+    private static int contarDowntimesPrecedidosPorRede(List<Intervalo> downtimes, List<Intervalo> alertasRede) {
+        if (downtimes.isEmpty() || alertasRede.isEmpty()) return 0;
+        int count = 0;
+        for (Intervalo dt : downtimes) {
+            LocalDateTime janelaAntes = dt.inicio.minusMinutes(30);
+            boolean teveRedeAntes = false;
+            for (Intervalo r : alertasRede) {
+                if (!r.fim.isBefore(janelaAntes) && !r.inicio.isAfter(dt.inicio)) {
+                    teveRedeAntes = true;
+                    break;
+                }
+            }
+            if (teveRedeAntes) count++;
+        }
+        return count;
+    }
+
+    private static String classificarFaixaHoraria(int hora) {
+        if (hora < 6) return "Madrugada (00h–06h)";
+        if (hora < 12) return "Manhã (06h–12h)";
+        if (hora < 18) return "Tarde (12h–18h)";
+        return "Noite (18h–24h)";
+    }
+
+    private static boolean ehFimDeSemana(LocalDate data) {
+        DayOfWeek dow = data.getDayOfWeek();
+        return dow == DayOfWeek.SATURDAY || dow == DayOfWeek.SUNDAY;
+    }
+
+    private static boolean ehFeriadoOuPicoEcommerce(LocalDate data) {
+        String mmdd = String.format("%02d-%02d", data.getMonthValue(), data.getDayOfMonth());
+        if (FERIADOS_FIXOS.contains(mmdd)) return true;
+        if (data.getMonthValue() == 5 && data.getDayOfWeek() == DayOfWeek.SUNDAY && data.getDayOfMonth() >= 8 && data.getDayOfMonth() <= 14) {
+            return true;
+        }
+        if (data.getMonthValue() == 8 && data.getDayOfWeek() == DayOfWeek.SUNDAY && data.getDayOfMonth() >= 8 && data.getDayOfMonth() <= 14) {
+            return true;
+        }
+        if (data.getMonthValue() == 11 && data.getDayOfMonth() >= 22 && data.getDayOfMonth() <= 30) {
+            DayOfWeek d = data.getDayOfWeek();
+            return d == DayOfWeek.FRIDAY || d == DayOfWeek.SATURDAY || d == DayOfWeek.SUNDAY || d == DayOfWeek.MONDAY;
+        }
+        return false;
+    }
+
+    private static String nomeCategoriaMaisComum(Map<String, Integer> mapa) {
+        String chave = chaveMaisComum(mapa, null);
+        if (chave == null) return "Nenhum";
+        for (String[] cat : CATEGORIAS) {
+            if (cat[0].equals(chave)) return cat[1];
+        }
+        return chave.toUpperCase(Locale.ROOT);
+    }
+
+    private static String chaveMaisComum(Map<String, Integer> mapa, String padrao) {
+        return mapa.entrySet().stream()
+                .max(Map.Entry.comparingByValue())
+                .map(Map.Entry::getKey)
+                .orElse(padrao);
+    }
+
     /**
      * Aplica o modelo financeiro oficial de TrackCommerce-Captura/pricing.py (em US$):
-     *  - custo_mensal = monthly_cost (pricing_history) ou estimativa paramétrica (vCPU/RAM/Disco)
-     *  - custo_infra_downtime = (hourly_cost / 60) * downtime_min
-     *  - prejuizo_downtime = downtime_min * valor_por_established * qtd_media_established
-     *  - impacto_total = prejuizo_downtime + custo_infra_downtime (quando ambos aplicáveis)
+     * - custo_mensal = monthly_cost (pricing_history) ou estimativa paramétrica (vCPU/RAM/Disco)
+     * - custo_infra_downtime = (hourly_cost / 60) * downtime_min
+     * - prejuizo_downtime = downtime_min * valor_por_established * qtd_media_established
+     * - impacto_total = prejuizo_downtime + custo_infra_downtime (quando ambos aplicáveis)
      */
     private void calcularFinanceiroServidor(ResumoRelatorio.ServidorResumo sr,
                                             InstanciaInfo inst,
