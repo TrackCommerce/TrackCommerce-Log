@@ -10,7 +10,8 @@ import java.util.Locale;
 
 /**
  * Monta o documento XHTML 1.0 + CSS 2.1 com a identidade visual do TrackCommerce
- * para o relatório mensal consolidado dos servidores da empresa (focado no Gestor de Infraestrutura/TI).
+ * para o relatório mensal consolidado dos servidores da empresa (focado no Gestor de Infraestrutura/TI),
+ * incluindo análise de padrões mensais e previsibilidade.
  */
 public class HtmlRelatorioBuilder {
 
@@ -27,7 +28,7 @@ public class HtmlRelatorioBuilder {
     }
 
     public String construirXhtml(ResumoRelatorio r) {
-        StringBuilder sb = new StringBuilder(18000);
+        StringBuilder sb = new StringBuilder(24000);
         sb.append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
         sb.append("<!DOCTYPE html PUBLIC \"-//W3C//DTD XHTML 1.0 Strict//EN\" ")
           .append("\"http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd\">\n");
@@ -57,7 +58,14 @@ public class HtmlRelatorioBuilder {
         escreverSecaoSintese(sb, r);
         sb.append("</div>\n");
 
-        // ==================== PÁGINA 3: ANEXO OPERACIONAL ====================
+        // ==================== PÁGINA 3: PADRÕES MENSAIS E PREVISIBILIDADE ====================
+        sb.append("<div class=\"quebra-pagina\">\n");
+        escreverCabecalhoSecundario(sb, r, "Inteligência Operacional e Previsibilidade", "Padrões Mensais de Alertas e Projeções");
+        escreverSecaoPrevisibilidade(sb, r);
+        escreverTabelaPadroesInstancias(sb, r);
+        sb.append("</div>\n");
+
+        // ==================== PÁGINA 4: ANEXO OPERACIONAL ====================
         sb.append("<div class=\"quebra-pagina\">\n");
         escreverCabecalhoSecundario(sb, r, "Anexo Operacional — Todos os Servidores", "Componentes e Principais Incidentes do Mês");
         escreverTabelaComponentes(sb, r);
@@ -199,7 +207,26 @@ public class HtmlRelatorioBuilder {
             + "}\n"
             + ".num { text-align: right; white-space: nowrap; }\n"
             + ".centro { text-align: center; }\n"
-            + ".nota-rodape { font-size: 7.2pt; color: #334E73; background-color: #F4F7FC; border-left: 3px solid #243B5A; padding: 4px 7px; margin-top: 4px; }\n";
+            + ".nota-rodape { font-size: 7.2pt; color: #334E73; background-color: #F4F7FC; border-left: 3px solid #243B5A; padding: 4px 7px; margin-top: 4px; }\n"
+            + ".card-previsao-fin {\n"
+            + "  width: 100%;\n"
+            + "  border: 1px solid #DC2626;\n"
+            + "  border-left: 4px solid #B91C1C;\n"
+            + "  background-color: #FEF2F2;\n"
+            + "  padding: 7px 9px;\n"
+            + "  margin: 4px 0 8px 0;\n"
+            + "}\n"
+            + ".card-previsao-fin-titulo { font-size: 8.3pt; font-weight: bold; color: #991B1B; margin-bottom: 2px; }\n"
+            + ".card-previsao-fin-texto { font-size: 7.9pt; color: #1E293B; }\n"
+            + ".tag-cat {\n"
+            + "  display: inline-block;\n"
+            + "  font-size: 6.7pt;\n"
+            + "  font-weight: bold;\n"
+            + "  padding: 1px 4px;\n"
+            + "  background-color: #E8EFF9;\n"
+            + "  color: #14213D;\n"
+            + "  border: 1px solid #B8C7E0;\n"
+            + "}\n";
     }
 
     private void escreverCabecalho(StringBuilder sb, ResumoRelatorio r) {
@@ -539,8 +566,85 @@ public class HtmlRelatorioBuilder {
         sb.append("</tr></table>\n");
     }
 
+    private void escreverSecaoPrevisibilidade(StringBuilder sb, ResumoRelatorio r) {
+        sb.append("<h2>8. Padrões Mensais Detectados e Previsibilidade</h2>\n");
+
+        if (r.previsaoFinanceiraProximoMes != null && r.previsaoFinanceiraProximoMes.possuiPrevisao) {
+            sb.append("<div class=\"card-previsao-fin\">\n");
+            sb.append("<div class=\"card-previsao-fin-titulo\">Projeção de Impacto Financeiro para o Próximo Mês</div>\n");
+            sb.append("<div class=\"card-previsao-fin-texto\">")
+              .append(esc(r.previsaoFinanceiraProximoMes.mensagem))
+              .append("</div>\n");
+            sb.append("</div>\n");
+        }
+
+        if (r.padroesPrevisibilidade == null || r.padroesPrevisibilidade.isEmpty()) {
+            sb.append("<p style=\"color: #334E73; margin-top: 4px;\">Nenhum padrão recorrente de risco ou tendência crítica foi identificado no mês.</p>\n");
+            return;
+        }
+
+        sb.append("<table class=\"tab-dados\">\n");
+        sb.append("<thead><tr>\n");
+        sb.append("<th style=\"width: 12%;\">Categoria</th>\n");
+        sb.append("<th style=\"width: 24%;\">Padrão / Previsão</th>\n");
+        sb.append("<th style=\"width: 17%;\">Período Crítico</th>\n");
+        sb.append("<th style=\"width: 13%;\">Alvo</th>\n");
+        sb.append("<th style=\"width: 34%;\">Evidência e Impacto</th>\n");
+        sb.append("</tr></thead>\n<tbody>\n");
+
+        for (ResumoRelatorio.PadraoPrevisibilidade p : r.padroesPrevisibilidade) {
+            sb.append("<tr>\n");
+            sb.append("<td><span class=\"tag-cat\">").append(esc(p.categoria)).append("</span></td>\n");
+            sb.append("<td class=\"st-").append(esc(p.severidade)).append("\">").append(esc(p.titulo)).append("</td>\n");
+            sb.append("<td>").append(esc(p.periodoCritico)).append("</td>\n");
+            sb.append("<td>").append(esc(p.instanciaAlvo)).append("</td>\n");
+            sb.append("<td>").append(esc(p.descricao)).append("</td>\n");
+            sb.append("</tr>\n");
+        }
+        sb.append("</tbody></table>\n");
+    }
+
+    private void escreverTabelaPadroesInstancias(StringBuilder sb, ResumoRelatorio r) {
+        sb.append("<h2>9. Perfil de Alertas e Comportamento por Servidor</h2>\n");
+        if (r.padroesPorInstancia == null || r.padroesPorInstancia.isEmpty()) {
+            sb.append("<p style=\"color: #334E73; margin-top: 4px;\">Sem dados de perfil por servidor para o período.</p>\n");
+            return;
+        }
+
+        sb.append("<table class=\"tab-dados\">\n");
+        sb.append("<thead><tr>\n");
+        sb.append("<th style=\"width: 21%;\">Servidor</th>\n");
+        sb.append("<th style=\"width: 18%;\">Alerta Mais Comum</th>\n");
+        sb.append("<th style=\"width: 16%;\">Período Mais Comum</th>\n");
+        sb.append("<th class=\"num\" style=\"width: 8%;\">Noite</th>\n");
+        sb.append("<th class=\"num\" style=\"width: 8%;\">FDS</th>\n");
+        sb.append("<th class=\"num\" style=\"width: 9%;\">Feriados</th>\n");
+        sb.append("<th class=\"num\" style=\"width: 9%;\">Pós-Rede</th>\n");
+        sb.append("<th class=\"num\" style=\"width: 11%;\">Queda Madrug.</th>\n");
+        sb.append("</tr></thead>\n<tbody>\n");
+
+        for (ResumoRelatorio.PadroesInstancia pi : r.padroesPorInstancia) {
+            String quedaMadTxt = pi.reducaoEstablishedMadrugadaPct > 0
+                    ? "-" + fmt1(pi.reducaoEstablishedMadrugadaPct) + "%"
+                    : "-";
+            sb.append("<tr>\n");
+            sb.append("<td><strong>").append(esc(pi.servidor)).append("</strong></td>\n");
+            sb.append("<td>").append(esc(pi.alertaMaisComum)).append("</td>\n");
+            sb.append("<td>").append(esc(pi.periodoMaisComum)).append("</td>\n");
+            sb.append("<td class=\"num\">").append(pi.alertasNoite).append("</td>\n");
+            sb.append("<td class=\"num\">").append(pi.alertasFds).append("</td>\n");
+            sb.append("<td class=\"num\">").append(pi.alertasFeriados).append("</td>\n");
+            sb.append("<td class=\"num\">").append(pi.downtimesPosRede).append("</td>\n");
+            sb.append("<td class=\"num\">").append(quedaMadTxt).append("</td>\n");
+            sb.append("</tr>\n");
+        }
+        sb.append("</tbody></table>\n");
+        sb.append("<div class=\"nota-rodape\"><strong>Legenda:</strong>&#160;<strong>Pós-Rede:</strong>&#160;quedas ocorridas até 30 min após alerta de rede. ")
+          .append("<strong>Queda Madrug.:</strong>&#160;redução média de conexões ESTABLISHED entre 00h e 06h em comparação ao restante do dia.</div>\n");
+    }
+
     private void escreverTabelaComponentes(StringBuilder sb, ResumoRelatorio r) {
-        sb.append("<h2>8. Resumo Consolidado por Componente (Todos os Servidores)</h2>\n");
+        sb.append("<h2>10. Resumo Consolidado por Componente (Todos os Servidores)</h2>\n");
         sb.append("<table class=\"tab-dados\">\n");
         sb.append("<thead><tr>\n");
         sb.append("<th>Categoria</th>\n");
@@ -569,7 +673,7 @@ public class HtmlRelatorioBuilder {
     }
 
     private void escreverTabelaIncidentes(StringBuilder sb, ResumoRelatorio r) {
-        sb.append("<h2>9. Principais Quedas e Alertas Críticos do Mês</h2>\n");
+        sb.append("<h2>11. Principais Quedas e Alertas Críticos do Mês</h2>\n");
         if (r.incidentes.isEmpty()) {
             sb.append("<p style=\"color: #334E73; margin-top: 6px;\">Nenhum incidente registrado nos servidores durante o mês.</p>\n");
             return;
