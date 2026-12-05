@@ -10,9 +10,12 @@ import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.model.GetObjectRequest;
 import software.amazon.awssdk.services.s3.model.GetObjectResponse;
+import software.amazon.awssdk.services.s3.model.ListObjectsV2Request;
+import software.amazon.awssdk.services.s3.model.ListObjectsV2Response;
 import software.amazon.awssdk.services.s3.model.NoSuchKeyException;
 import software.amazon.awssdk.services.s3.model.PutObjectRequest;
 import software.amazon.awssdk.services.s3.model.S3Exception;
+import software.amazon.awssdk.services.s3.model.S3Object;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -23,15 +26,19 @@ import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
+import java.time.YearMonth;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
+import java.util.stream.Stream;
 
 /**
  * Responsável pela leitura de instâncias (MySQL com fallback via alertas.json),
- * leitura de JSONs do S3 Gold por empresa (<id_empresa>/alertas.json, pricing_history.json, atual.json)
- * e upload do PDF mensal consolidado da empresa em <id_empresa>/relatorios/<YYYY-MM>.pdf.
+ * leitura de JSONs do S3 Gold por empresa (<id_empresa>/alertas.json, pricing_history.json,
+ * atual.json e historico/<YYYY-MM-DD>.json) e upload do PDF mensal consolidado da empresa
+ * em <id_empresa>/relatorios/<YYYY-MM>.pdf.
  */
 public class DadosRelatorioService implements AutoCloseable {
 
@@ -200,6 +207,92 @@ public class DadosRelatorioService implements AutoCloseable {
         return lerJsonS3OuLocal(chaves, local);
     }
 
+    /**
+     * Lê todos os arquivos diários de histórico (<YYYY-MM-DD>.json) de uma instância na competência
+     * informada, retornando um mapa ordenado por data ("YYYY-MM-DD" -> JsonNode).
+     */
+    public Map<String, JsonNode> lerHistoricosMesInstancia(String idEmpresa, String idCanonico, YearMonth competencia) {
+        Map<String, JsonNode> porData = new TreeMap<>();
+        if (idCanonico == null || idCanonico.isBlank() || competencia == null) {
+            return porData;
+        }
+
+        String prefixoMes = competencia.toString() + "-"; // ex.: 2026-11-
+        S3Client client = obterClienteS3();
+
+        if (client != null) {
+            List<String> prefixosBusca = new ArrayList<>();
+            prefixosBusca.add(montarChaveComPrefixo(idEmpresa + "/" + idCanonico + "/historico/" + prefixoMes));
+            String semPrefixo = limparChave(idEmpresa + "/" + idCanonico + "/historico/" + prefixoMes);
+            if (!prefixosBusca.contains(semPrefixo)) {
+                prefixosBusca.add(semPrefixo);
+            }
+
+            for (String prefixo : prefixosBusca) {
+                try {
+                    String continuationToken = null;
+                    do {
+                        ListObjectsV2Request.Builder reqBuilder = ListObjectsV2Request.builder()
+                                .bucket(config.getAwsBucketGold())
+                                .prefix(prefixo);
+                        if (continuationToken != null) {
+                            reqBuilder.continuationToken(continuationToken);
+                        }
+                        ListObjectsV2Response resp = client.listObjectsV2(reqBuilder.build());
+                        for (S3Object obj : resp.contents()) {
+                            String key = obj.key();
+                            if (key == null || !key.endsWith(".json")) {
+                                continue;
+                            }
+                            String nomeArq = key.substring(key.lastIndexOf('/') + 1);
+                            String dataStr = nomeArq.substring(0, nomeArq.length() - 5);
+                            if (porData.containsKey(dataStr)) {
+                                continue;
+                            }
+                            JsonNode doc = lerObjetoS3(client, key);
+                            if (doc != null) {
+                                porData.put(dataStr, doc);
+                            }
+                        }
+                        continuationToken = resp.isTruncated() ? resp.nextContinuationToken() : null;
+                    } while (continuationToken != null);
+
+                    if (!porData.isEmpty()) {
+                        return porData;
+                    }
+                } catch (Exception e) {
+                    System.err.println("[S3] Aviso ao listar históricos em " + prefixo + ": " + e.getMessage());
+                }
+            }
+        }
+
+        // Fallback local: <goldDirLocal>/<idEmpresa>/<idCanonico>/historico/<YYYY-MM>-*.json
+        Path pastaHist = Paths.get(config.getGoldDirLocal(), idEmpresa, idCanonico, "historico");
+        if (Files.isDirectory(pastaHist)) {
+            try (Stream<Path> arquivos = Files.list(pastaHist)) {
+                arquivos.filter(Files::isRegularFile)
+                        .filter(p -> {
+                            String nome = p.getFileName().toString();
+                            return nome.startsWith(prefixoMes) && nome.endsWith(".json");
+                        })
+                        .sorted()
+                        .forEach(p -> {
+                            String nome = p.getFileName().toString();
+                            String dataStr = nome.substring(0, nome.length() - 5);
+                            try {
+                                String texto = Files.readString(p, StandardCharsets.UTF_8);
+                                porData.put(dataStr, mapper.readTree(texto));
+                            } catch (Exception e) {
+                                System.err.println("[LOCAL] Falha ao ler histórico " + p + ": " + e.getMessage());
+                            }
+                        });
+            } catch (IOException e) {
+                System.err.println("[LOCAL] Falha ao listar pasta de históricos " + pastaHist + ": " + e.getMessage());
+            }
+        }
+        return porData;
+    }
+
     public JsonNode lerPricingEmpresa(String idEmpresa) {
         List<String> chaves = new ArrayList<>();
         chaves.add(montarChaveComPrefixo(idEmpresa + "/pricing_history.json"));
@@ -240,6 +333,28 @@ public class DadosRelatorioService implements AutoCloseable {
         return destino;
     }
 
+    private JsonNode lerObjetoS3(S3Client client, String chave) {
+        try {
+            GetObjectRequest req = GetObjectRequest.builder()
+                    .bucket(config.getAwsBucketGold())
+                    .key(chave)
+                    .build();
+            ResponseBytes<GetObjectResponse> bytes = client.getObjectAsBytes(req);
+            String jsonTexto = bytes.asString(StandardCharsets.UTF_8);
+            return mapper.readTree(jsonTexto);
+        } catch (NoSuchKeyException ignored) {
+            return null;
+        } catch (S3Exception e) {
+            if (e.statusCode() != 404) {
+                System.err.println("[S3] Erro ao ler s3://" + config.getAwsBucketGold() + "/" + chave + ": " + e.getMessage());
+            }
+            return null;
+        } catch (Exception e) {
+            System.err.println("[S3] Falha ao processar s3://" + config.getAwsBucketGold() + "/" + chave + ": " + e.getMessage());
+            return null;
+        }
+    }
+
     private JsonNode lerJsonS3OuLocal(List<String> chavesS3, Path caminhoLocal) {
         S3Client client = obterClienteS3();
         if (client != null) {
@@ -251,22 +366,9 @@ public class DadosRelatorioService implements AutoCloseable {
                 }
             }
             for (String chave : chavesUnicas) {
-                try {
-                    GetObjectRequest req = GetObjectRequest.builder()
-                            .bucket(config.getAwsBucketGold())
-                            .key(chave)
-                            .build();
-                    ResponseBytes<GetObjectResponse> bytes = client.getObjectAsBytes(req);
-                    String jsonTexto = bytes.asString(StandardCharsets.UTF_8);
-                    return mapper.readTree(jsonTexto);
-                } catch (NoSuchKeyException ignored) {
-                    // Tenta a próxima chave candidata
-                } catch (S3Exception e) {
-                    if (e.statusCode() != 404) {
-                        System.err.println("[S3] Erro ao ler s3://" + config.getAwsBucketGold() + "/" + chave + ": " + e.getMessage());
-                    }
-                } catch (Exception e) {
-                    System.err.println("[S3] Falha ao processar s3://" + config.getAwsBucketGold() + "/" + chave + ": " + e.getMessage());
+                JsonNode doc = lerObjetoS3(client, chave);
+                if (doc != null) {
+                    return doc;
                 }
             }
         }
