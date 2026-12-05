@@ -81,6 +81,50 @@ public class ResumoRelatorio {
         public boolean ehDowntime;
     }
 
+    public static class PadraoPrevisibilidade {
+        public String categoria;      // CPU | RAM/SWAP | REDE | DOWNTIME | DISCO | FINANCEIRO
+        public String titulo;
+        public String descricao;
+        public String periodoCritico; // ex.: Noite (20h-22h) e Feriados
+        public String severidade;     // verde | amarelo | vermelho
+        public String instanciaAlvo;  // nome do servidor ou "Frota geral"
+    }
+
+    public static class PrevisaoDisco {
+        public String servidor;
+        public String identificador;
+        public double usoAtualPct;
+        public double taxaCrescimentoSemanalPct;
+        public double limiteAlertaPct;
+        public String dataPrevistaAlerta; // dd-MM-yyyy HH-mm-ss
+        public String mensagem;
+    }
+
+    public static class PrevisaoFinanceiraProximoMes {
+        public boolean possuiPrevisao;
+        public double prejuizoTotalPrevistoUsd;
+        public double acrescimoInstanciasUsd;
+        public int qtdInstanciasImpactadas;
+        public String instanciaPrincipal;
+        public double custoDowntimePrevistoUsd;
+        public int downtimesPrevistos;
+        public String mensagem;
+    }
+
+    public static class PadroesInstancia {
+        public String servidor;
+        public String identificador;
+        public String alertaMaisComum;
+        public String periodoMaisComum;
+        public int alertasNoite;
+        public int alertasFds;
+        public int alertasFeriados;
+        public int downtimesPosRede;
+        public double mediaEstablishedMadrugada;
+        public double mediaEstablishedDia;
+        public double reducaoEstablishedMadrugadaPct;
+    }   
+
     // Identificação da empresa e competência
     public String idEmpresa;
     public String empresa;
@@ -108,7 +152,7 @@ public class ResumoRelatorio {
     public int totalQuedasDowntime;
     public int servidoresComDowntime;
 
-    public int totalAlertas;
+public int totalAlertas;
     public int criticos;
     public int avisos;
     public int abertos;
@@ -134,4 +178,10 @@ public class ResumoRelatorio {
     public List<String> destaques;
     public List<String> recomendacoes;
     public List<IncidenteResumo> incidentes;
+
+    // Padrões mensais e previsibilidade
+    public List<PadraoPrevisibilidade> padroesPrevisibilidade;
+    public List<PrevisaoDisco> previsoesDisco;
+    public PrevisaoFinanceiraProximoMes previsaoFinanceiraProximoMes;
+    public List<PadroesInstancia> padroesPorInstancia;
 }
